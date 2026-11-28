@@ -984,11 +984,11 @@ Leaving `engaged` plays `conversationClosed`; moving between `lapsed` and
 the client decides by: `state.quiet` (nobody speaking on the source — not the
 user, not our voice — and nothing checked, dictated or stood aside for), every
 `not-trigger`, and every `notWakeWord` cue. Spaceterm
-(`src/server/hands-free-attention.ts`) and voice mode (`AttentionKeeper`) keep
-it the same way: engaged as a session starts and whenever the user speaks to
-them, lapsed after `conversationMs` of quiet, dismissed after three alarms or
-when the user says to stop listening. Recognising "stop listening" is theirs
-too: Voice Operator sends it as an ordinary transcript.
+(`src/server/hands-free-attention.ts`) keeps it this way: engaged as a session
+starts and whenever the user speaks to it, lapsed after `conversationMs` of
+quiet, dismissed after three alarms or when the user says to stop listening.
+Recognising "stop listening" is the client's too: Voice Operator sends it as an
+ordinary transcript.
 
 **Voice Operator sends**, on the connection that started the session:
 
@@ -1006,135 +1006,10 @@ too: Voice Operator sends it as an ordinary transcript.
 | `setup {route, echoExperiment}` | Where the source's sound goes (`ear`, `open`, `unsure`; null until a stream says), and the echo experiment there: `off` (the checkbox is off), `standby` (on, not acting on this route), `active` (listening through our own voice when it plays). Sent as a session starts or resumes and whenever either changes. |
 | `ack {at}`, `resumed {session, at}` | Stream bookkeeping, above. |
 
-## Claude Code voice mode (2026-10-29)
+## Claude Code voice mode (retired 2026-11-28)
 
-Hands-free locked to one Claude Code session, so the user can talk with that one
-agent with the terminal out of sight. The Claude Code half is the `handsfree`
-plugin in `claude-plugin/handsfree`. It is a mod: one hooks module,
-`hooks/register.ts`, on Claude Code's function-hooks API. The repo root's
-`.claude-plugin/marketplace.json` makes this repo its marketplace (`voiceop`),
-and `bump-version.sh` stamps the app's version into its `plugin.json`, so it is
-released with the app. Its README covers install and use. Multi-agent switching
-is out of scope. The app side keeps the name voice mode (`VoiceMode`,
-`/v1/voice-mode/…`).
-
-**Code.** `VoiceMode/`: `VoiceMode` (the attachment, the conversation, the
-hands-free client, the sonar), `VoiceModeRoutes` (`/v1/voice-mode/…`),
-`VoiceModeText` (replies made fit to hear, what the user said as a prompt,
-hook-shaped input). Tests: `VoiceModeTests`, `HandsFreeHandoverTests`.
-
-**A hands-free client inside the app.** `HandsFreeService.registerLocal` /
-`setLocal` / `unregisterLocal` give it the same messages a socket client gets,
-through a `HandsFreeClientLink` instead of a connection. Its client name is
-`claude-code` and its trigger word is "claude" by default (`/handsfree on
-<word>`). Apple's model writes "Claude" as "clod" or "clawed" too, and both
-count as the word (`HandsFreePhrases.soundsLike`). The trigger must differ from
-Spaceterm's "control": both stay registered while either holds the
-microphone.
-
-It plays hands-free's cues itself, as `SoundEffect.handsFree*` (Spaceterm's
-tones), including the repeating "deciding" beep. It reports them as `playing`
-so they are not listened through on speakers. A `cut-in` cancels its replies
-with `heard_until`, and the agent is told the last words heard. `duck` is
-ignored, as Spaceterm ignores it for speech on the Mac. Each reply it speaks
-engages its attention again (`AttentionKeeper`, through `setAttentionLocal`). Attention lasts 15 s of quiet by default (the menu's Hands-Free Listening Timeout
-offers up to 5 min), and most agent
-turns take longer than that, so without this the user would need the trigger
-word to answer every reply.
-
-**The Mac's microphone is one client's at a time** (changed for this). A client
-starting hands-free there takes it from whoever had it, and that client gets
-`session-ended {why: "taken", by: <client>}`. Before this change, every client
-that started a session on the Mac shared the microphone. Spaceterm turns its
-button off quietly on `taken`, as it does on `replaced`. Turning it on again
-takes the microphone back, and voice mode detaches. Nothing gives the
-microphone back automatically when the taker lets go.
-
-**The loop** (the mod's hooks; Voice Operator decides everything):
-
-- `turn.start` on the main loop → `POST working on=1`. Voice Operator plays
-  Spaceterm's thinking sonar (`SoundEffect.handsFreeSonar`) every 2.5 s, after
-  a first 1.5 s. It holds off while anyone speaks or the user talks, and stops
-  at the turn's end or on detach. It is not reported as `playing`: hands-free
-  listens through it even on speakers, since Silero does not take a tone for
-  speech. Subagents' turns are not the main thread's
-  and play nothing.
-- `turn.complete` on the main loop → `POST hooks/stop {session_id,
-  last_assistant_message: e.answer}`. The reply is spoken through
-  `VoiceModeText.spoken`, the sonar stops, and the session's turn `generation`
-  goes up.
-- The mod then long-polls `GET next?session&generation&wait=25` while the
-  main thread is idle. What the user said comes back as their own words, as
-  `VoiceModeText.prompt` puts it: bare, or with "(I talked over your spoken
-  reply. I'd heard up to “…”.)". The mod submits it with `$.prompt.submit({
-  text, asUser: true })`, so it is a real user prompt (origin `plugin`,
-  `asUser`), not a notification or a hook message. A `410 not_attached`
-  stops the poll; `410 superseded` (a turn ended while it waited) carries on
-  under Voice Operator's turn — stopping there left nobody listening, since
-  the turn's end had found the poll still running and not started another.
-- Nothing said is thrown away: with the main thread idle and no `next` poll
-  waiting for `deliveryGrace` (5 s), or hands-free turned off with it still in
-  `inbox`, it goes on the clipboard with the error cue
-  (`voice mode: … undelivered` in the log).
-- Speech that arrives while the main thread works waits in `inbox`. The mod's
-  `tool.call` hook fetches it (`hooks/post-tool-use`) and hands it to the
-  model as `context` on that tool result, marked `[Hands-free]`.
-- `prompt.compose` adds the rules (`hands-free.md`) as a session section of
-  the system prompt while attached, so they outlive compaction and leave when
-  it is off. The rules ask the agent to keep its main thread free for talking,
-  by doing long work in background subagents.
-- While attached, the model has three tools of the mod's (`$.tool.register`):
-  `mcp__handsfree__stop`, `mcp__handsfree__stop_listening` and
-  `mcp__handsfree__say`, which its `tool.check` hook allows with nobody at the
-  keyboard. The engine has no unregister, so after detaching they stay, and
-  answer that hands-free is off.
-- `stop_listening` (`POST stop-listening {session_id}`) is for "stop
-  listening" said inside something longer; `VoiceMode` catches it said on its
-  own. Either way attention is dismissed — no alarm until the trigger word —
-  and the reply that follows does not engage it again, until the user next
-  says something.
-- `prompt.submit` from the keyboard carries any notice that hands-free went off
-  under the session (`hooks/user-prompt-submit`).
-- `classic.Notification` reads permission prompts aloud.
-- A band above the prompt (`ui.render` on `AbovePrompt`, state `handsfree.band`)
-  shows hands-free's state while attached: "Say “Claude” first" outside the
-  conversation window, "Keep talking…" inside it, "Listening…" or "Sending…"
-  while the user speaks, "working" while the main thread does. The mod keeps it
-  in step with `GET watch?since=<version>&wait=25`, a long poll that answers
-  when `VoiceMode.version` moves: phase, window, stand-aside, working, attach.
-- `session.end` lets go. After a `/clear`, the mod moves the attachment to
-  the new session id (`hooks/session-start {source: clear}` with the same
-  `claude` pid).
-
-The routes under `hooks/` take hook-shaped JSON, a relic of a first version
-built on command hooks (an `asyncRewake` Stop hook). That version delivered
-speech as a task notification, which a model is right to distrust.
-
-**Lifetime.** Attaching saves `voice-mode.json` in Application Support. It is
-read back at launch, so a restart picks the attachment up again with its
-`generation`. A poll already waiting retries through the restart, and a mod
-reload asks `GET /v1/voice-mode` whether its session is attached. Voice mode
-detaches on:
-
-- `/handsfree off`, the `stop` tool, or the menu
-- `session.end`
-- its `claude` pid gone (checked every 5 s)
-- another session attaching
-- hands-free ending under it: `taken`, `shutdown` by voice, the
-  microphone giving up
-
-A session it detached from for any reason it did not ask for is told on its
-next typed prompt.
-
-**Testing.** `POST /v1/voice-mode/simulate {text}` acts as if hands-free heard
-`text`. Before pushing a change to the mod, load it for real:
-`claude -p "Reply with only: ok" --plugin-dir claude-plugin/handsfree` prints
-`handsfree: hooks module did not load: …` on stderr when the engine refuses it.
-`tsc` and `claude plugin validate` both passed a module the engine refused,
-because the engine refuses any module that declares `on` or `next` again. `scripts/voice-mode-e2e.py` drives a real interactive Claude Code
-(haiku, in a pty) with the mod, through `/handsfree`, a turn started by speech,
-ten more turns, and "turn hands-free voice chat off". It speaks each reply
-aloud.
+Hands-free locked to one Claude Code session (the `handsfree` plugin and
+`/v1/voice-mode/…`) was retired on 2026-11-28; nobody used it.
 
 ## Service mode (2026-11-03)
 
@@ -1155,7 +1030,7 @@ beside the app, sharing nothing at runtime (vibeagame runs one for its phone app
   speaker devices, remote transcription), Parakeet (forced, whatever any defaults say), and Kokoro.
   Nothing else: no menu bar, hotkeys, Mac microphone (a `start source:mac` is ended with
   `why: no-microphone`), Mac playback (`POST /v1/speech` without `device` is 400 `device_required`),
-  cues, clean-up, voice mode, launch at login or restart. The echo experiment and
+  cues, clean-up, launch at login or restart. The echo experiment and
   the conversation timeout are fixed at off and 15 s. The bundle has its own id
   (`com.chriswa.voiceoperator.service`), so no UserDefaults are shared with the app.
 - **Kokoro** is the service's child process on its own port (default 56851, never 56841), installed

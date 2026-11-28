@@ -34,16 +34,6 @@ enum SoundEffect: CaseIterable {
     case narrationUnmuted           // narration unmuted — low ascending slide
     case restarting                 // the app is about to relaunch itself
     case launched                   // the app has come up — the restart cue, reversed
-    // Hands-free, for a client inside this app (Claude Code's voice mode, `VoiceMode`):
-    // Spaceterm's tones for the same signals (its src/mobile/cues.ts), so the two sound alike.
-    case handsFreeReady             // listening — three soft steps up
-    case handsFreeDictationStart    // the user's words are being taken down — two notes up
-    case handsFreeDictationEnd      // taken down and sent — two notes down
-    case handsFreeConversationClosed // the window ran out: the trigger word again — three steps down
-    case handsFreeShutdown          // hands-free turned off — an octave down, held low
-    case handsFreeNotWakeWord       // speech that needed the trigger word did not start with it
-    case handsFreePending           // one beat of the "deciding" beep, repeated while undecided
-    case handsFreeSonar             // one decaying echo, repeated while the agent works (Spaceterm's thinking cue)
 
     /// Global playback-speed multiplier for every cue. This lives with the
     /// cue definitions, rather than on the main-actor SoundBank, because the
@@ -128,17 +118,6 @@ enum SoundEffect: CaseIterable {
         case .launched:
             let falling = SoundEffect.restarting.segments
             return zip(falling.reversed(), falling).map { (freq: $0.freq, dur: $1.dur) }
-        case .handsFreeReady: return [(440, 0.08), (0, 0.03), (659, 0.08), (0, 0.03), (880, 0.18)]
-        case .handsFreeDictationStart: return [(659, 0.08), (0, 0.03), (988, 0.12)]
-        case .handsFreeDictationEnd: return [(988, 0.08), (0, 0.03), (659, 0.12)]
-        case .handsFreeConversationClosed: return [(880, 0.08), (0, 0.03), (659, 0.08), (0, 0.03), (440, 0.18)]
-        case .handsFreeShutdown: return [(523, 0.10), (262, 0.36)]
-        // From the pending beep's G5, sliding sadly down a semitone at a time, then dropping to a long D5.
-        case .handsFreeNotWakeWord: return [(784, 0.16), (740, 0.16), (698, 0.16), (587, 0.56)]
-        case .handsFreePending: return [(784, 0.09), (0, 0.16)]
-        // B4, 0.24 s, five times with 0.06 s between, each half as loud (`segmentVolumes`); written at 2× for `speedup`.
-        case .handsFreeSonar: return [(494, 0.48), (0, 0.12), (494, 0.48), (0, 0.12), (494, 0.48), (0, 0.12),
-                                      (494, 0.48), (0, 0.12), (494, 0.48)]
         }
     }
 
@@ -154,7 +133,6 @@ enum SoundEffect: CaseIterable {
     var segmentVolumes: [Double] {
         switch self {
         case .transcriptionPending: return [1.0, 0, 0.50, 0, 0.25, 0, 0.12, 0, 0.06, 0]
-        case .handsFreeSonar: return [1.0, 0, 0.5, 0, 0.25, 0, 0.125, 0, 0.0625]
         default: return Array(repeating: 1.0, count: segments.count)
         }
     }
@@ -166,12 +144,6 @@ enum SoundEffect: CaseIterable {
         switch self {
         case .transcriptionPending: return 0.18
         case .summarizing, .clipRequested, .clipStarted, .clipFinished: return 0.5
-        // Spaceterm plays these at 0.2 and the pending beep at 0.12, against Voice Operator's 0.35.
-        case .handsFreeReady, .handsFreeDictationStart, .handsFreeDictationEnd, .handsFreeConversationClosed,
-             .handsFreeShutdown, .handsFreeNotWakeWord: return 0.6
-        case .handsFreePending: return 0.35
-        // Spaceterm's loudest echo is 0.056 of full scale; this plays at 0.35 of `volume`.
-        case .handsFreeSonar: return 0.16
         default: return 1.0
         }
     }
@@ -199,14 +171,6 @@ enum SoundEffect: CaseIterable {
         case .narrationUnmuted:         return "Narration unmuted"
         case .restarting:               return "Restarting"
         case .launched:                 return "Launched"
-        case .handsFreeReady:           return "Hands-free ready"
-        case .handsFreeDictationStart:  return "Hands-free dictation started"
-        case .handsFreeDictationEnd:    return "Hands-free dictation sent"
-        case .handsFreeConversationClosed: return "Hands-free conversation closed"
-        case .handsFreeShutdown:        return "Hands-free shut down"
-        case .handsFreeNotWakeWord:     return "Hands-free: not the trigger word"
-        case .handsFreePending:         return "Hands-free deciding (one beat)"
-        case .handsFreeSonar:           return "Hands-free: the agent is working (one echo)"
         }
     }
 }

@@ -8,8 +8,8 @@ import Foundation
 /// transcription), the hands-free socket (streams and speaker devices), on-device
 /// Parakeet, and a Kokoro server of its own as a child process. What does not:
 /// the menu bar, hotkeys, the Mac's microphone and speakers (no cues, no
-/// playback, no permission prompts), clean-up, voice mode, subscribers,
-/// launch at login and the restart machinery. SIGTERM or SIGINT stops it cleanly.
+/// playback, no permission prompts), clean-up, subscribers, launch at login
+/// and the restart machinery. SIGTERM or SIGINT stops it cleanly.
 @MainActor
 final class ServiceCoordinator {
     private let speechService = SpeechHTTPService()

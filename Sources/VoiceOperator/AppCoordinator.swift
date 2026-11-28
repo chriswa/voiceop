@@ -86,7 +86,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                     Task { @MainActor in
                         self?.arbiter.setSpeechActive(active)
                         HandsFreeService.shared.host.speaking = self?.arbiter.isSpeaking ?? false
-                        VoiceMode.shared.speechActivity(self?.arbiter.isSpeaking ?? false)
                         // Speech going quiet is one of the two ways the app becomes
                         // idle, so it is one of the two places a restart that has
                         // been waiting gets to fire.
@@ -117,7 +116,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         }
         arbiter.onSpeechIdle = { [weak self] in
             HandsFreeService.shared.host.speaking = false
-            VoiceMode.shared.speechActivity(false)
             self?.restart.attempt()
         }
         menuBar.onRestart = { [unowned self] in restart.request(source: .menu) }
@@ -274,11 +272,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             Task { await SpeechJobManager.shared.setHandsFreeHearing(hearing, order: order) }
         }
         do { try handsFree.start() } catch { Log.log("hands-free: could not start: \(error)") }
-        // Claude Code voice mode, attached before this launch, is picked up again.
-        VoiceMode.shared.onChange = { [weak self] in self?.menuBar.update(voiceMode: VoiceMode.shared.menuTitle) }
-        VoiceMode.shared.restore(VoiceMode.loadSaved())
-        menuBar.update(voiceMode: VoiceMode.shared.menuTitle)
-        menuBar.onDetachVoiceMode = { VoiceMode.shared.detach(.menu) }
     }
 
     /// The Text to Speech submenu: the local Kokoro service.

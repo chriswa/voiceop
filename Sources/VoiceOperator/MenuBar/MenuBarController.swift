@@ -10,9 +10,6 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private let secureInputWarning = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     /// Shown only while Parakeet is failing — see `update(streamHealth:)`.
     private let streamWarning = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    /// Claude Code voice mode: what it is attached to, and a way out. Hidden while detached.
-    private let voiceMode = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let voiceModeDetach = NSMenuItem(title: "Turn Off Claude Hands-Free", action: #selector(detachVoiceMode), keyEquivalent: "")
     private let mute = NSMenuItem(title: "Mute Speech", action: #selector(toggleMute), keyEquivalent: "")
     private let tapToToggle = NSMenuItem(title: "Tap to Toggle Dictation", action: #selector(toggleTapToToggle), keyEquivalent: "")
     private let wordOverlay = NSMenuItem(title: "Word Overlay", action: nil, keyEquivalent: "")
@@ -120,7 +117,6 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     /// shortcuts the global tap watches for, and AppKit fires them itself while
     /// the menu is open, so the tap must stand down for exactly that window.
     var onMenuOpenChanged: ((Bool) -> Void)?
-    var onDetachVoiceMode: (() -> Void)?
     private var muted = false
     private var currentStatus: OperatorStatus = .idle
     private var currentStyle: TranscriptStyle = .normal
@@ -133,9 +129,6 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         menu.addItem(secureInputWarning)
         streamWarning.isEnabled = false; streamWarning.isHidden = true
         menu.addItem(streamWarning)
-        voiceMode.isEnabled = false; voiceMode.isHidden = true; menu.addItem(voiceMode)
-        voiceModeDetach.target = self; voiceModeDetach.indentationLevel = 1; voiceModeDetach.isHidden = true
-        menu.addItem(voiceModeDetach)
         mute.keyEquivalent = "b"; mute.keyEquivalentModifierMask = [.command, .control]
         mute.target = self; menu.addItem(mute)
         menu.addItem(.separator())
@@ -271,13 +264,6 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
         refreshIcon()
     }
-    /// Claude Code voice mode attached (its line), or not (nil).
-    func update(voiceMode title: String?) {
-        voiceMode.title = title ?? ""
-        voiceMode.isHidden = title == nil
-        voiceModeDetach.isHidden = title == nil
-    }
-    @objc private func detachVoiceMode() { onDetachVoiceMode?() }
     /// Hands-free on the Mac's microphone, or nil while it is off: the icon's
     /// colour whenever the status itself has none.
     func update(handsFree look: HandsFreeLook?) {

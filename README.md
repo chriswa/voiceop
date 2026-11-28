@@ -20,11 +20,6 @@ One audio coordinator sits under all of it, so dictation always stops speech,
 other audio is muted while you dictate and turned down while it speaks, and a
 restart waits until nobody is talking or listening.
 
-- **Hands-free voice chat with Claude Code.** The `handsfree` plugin, released
-  with the app, lets you talk with one Claude Code session from any terminal:
-  `/plugin install handsfree --marketplace chriswa/voiceop`, then `/handsfree`
-  in the session. See [its README](claude-plugin/handsfree/README.md).
-
 [Spaceterm](https://github.com/chriswa/spaceterm) is its first client: its
 Control assistant speaks through Voice Operator, takes command dictations, and
 uses hands-free on the Mac and through its iPhone app.
@@ -195,10 +190,9 @@ and asks, and nothing outlives that connection. While it is on:
   or **dismissed** (you ended it — "stop listening" — and know: no alarm).
   Voice Operator never changes it by itself; it reports what the client needs
   (who is speaking, each alarm it plays), and plays "conversation closed"
-  whenever attention stops being engaged. Spaceterm and Claude Code voice mode
-  engage it as hands-free comes on and when you speak to them, let it lapse
-  after the menu's Hands-Free Listening Timeout of quiet, and dismiss it after
-  three alarms.
+  whenever attention stops being engaged. Spaceterm engages it as hands-free
+  comes on and when you speak to it, lets it lapse after the menu's Hands-Free
+  Listening Timeout of quiet, and dismisses it after three alarms.
 - Talking over the client's own voice turns it down, and cuts it off once it is
   clear you meant it, counted to when you began.
 - "Let me turn this off" — or "<trigger>, shutdown" — turns hands-free off.
@@ -218,56 +212,10 @@ start and end — is kept for review in
 `~/Library/Application Support/VoiceOperator/hands-free/` (DESIGN.md,
 "Debugging it").
 
-## Hands-free with Claude Code (the `handsfree` plugin)
+## Hands-free with Claude Code (retired)
 
-Talk with one Claude Code session hands-free, from Spaceterm or any terminal: its
-replies are spoken, what you say becomes your next prompt, and you can talk over
-a reply to cut it off. Full details are in the plugin's
-[README](claude-plugin/handsfree/README.md).
-
-**Before you start:** Voice Operator running (a build with hands-free for Claude
-Code: local API 18 or later), Kokoro installed from the **Text to Speech** menu,
-and AirPods or a headset (on the Mac's speakers you can't talk over a reply).
-
-**1. Add this repository as a plugin marketplace.** At the prompt of any Claude
-Code session:
-
-```
-/plugin marketplace add chriswa/voiceop
-```
-
-**2. Install the plugin:**
-
-```
-/plugin install handsfree@voiceop
-```
-
-Pick the user scope so it's there in every project. (On Claude Code 2.1.275 or
-later, `/plugin install handsfree --marketplace chriswa/voiceop` does steps 1
-and 2 together. From a shell: `claude plugin marketplace add chriswa/voiceop`
-then `claude plugin install handsfree@voiceop`.)
-
-**3. Start a new Claude Code session** so the plugin loads.
-
-**4. Turn it on in the session you want to talk to:**
-
-```
-/handsfree
-```
-
-Voice Operator says "Listening", and a line above the prompt shows
-**Say “Claude” first** or **Keep talking…**. Then just talk: *"Claude, make the
-jump a bit higher."*
-
-**To turn it off:** say *"turn hands-free voice chat off"* (the agent does it),
-or *"let me turn this off"*, or type `/handsfree` again (or `/handsfree off`), or
-use **Turn Off Claude Hands-Free** in Voice Operator's menu. `/handsfree
-status` says whether it's on.
-
-**Updating:** `/plugin marketplace update voiceop`. The plugin is versioned
-with Voice Operator, so update both together.
-
-**Trying a checkout instead:** `claude --plugin-dir ~/voiceop/claude-plugin/handsfree`.
+The `handsfree` Claude Code plugin and the app's voice mode behind it were
+retired on 2026-11-28.
 
 ## For developers: the local API
 

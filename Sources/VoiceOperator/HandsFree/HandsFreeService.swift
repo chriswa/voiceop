@@ -27,9 +27,7 @@ import Network
 ///
 /// One session per client: starting one ends the client's other. The Mac's
 /// microphone is held by one client at a time: a client starting hands-free
-/// there takes it from whoever had it (`session-ended {why: "taken", by}`), so
-/// Spaceterm and Claude Code's voice mode (`VoiceMode`, a client inside this
-/// app rather than on the socket — `registerLocal`) can hand it back and forth.
+/// there takes it from whoever had it (`session-ended {why: "taken", by}`).
 /// A stream is its own source.
 ///
 /// Every call into the engines happens on `queue`.
@@ -370,39 +368,6 @@ final class HandsFreeService: @unchecked Sendable {
         clients[name] = Client(name: name, trigger: trigger[0], connection: link)
         Log.log("hands-free: \(name) registered \"\(trigger[0])\"")
         return nil
-    }
-
-    // MARK: - Clients inside this app
-
-    /// Register a client that lives in this app (`VoiceMode`): it is sent
-    /// exactly what a socket client would be, through `link`, on `queue`. Its
-    /// registration lasts until `unregisterLocal`. Nil, or why not.
-    func registerLocal(_ name: String, trigger: String, link: HandsFreeClientLink) -> Refusal? {
-        queue.sync { register(name, trigger: trigger, link: link) }
-    }
-
-    /// The local client's hands-free on the Mac's microphone, on or off —
-    /// `start` and `stop` on a control connection.
-    func setLocal(_ name: String, on: Bool) {
-        queue.async { [self] in
-            guard clients[name] != nil else { return }
-            if on { startMac(name) } else { stopClient(name, why: "off", finishing: true) }
-        }
-    }
-
-    /// The local client says how hands-free on the Mac's microphone listens —
-    /// `attention` on a control connection (`HandsFreeEngine.setAttention`).
-    func setAttentionLocal(_ name: String, _ attention: HandsFreeEngine.Attention, closesAt: Double? = nil) {
-        queue.async { [self] in mac?.engine.setAttention(attention, closesAt: closesAt, by: name) }
-    }
-
-    func unregisterLocal(_ name: String) {
-        queue.async { [self] in
-            guard clients[name] != nil else { return }
-            stopClient(name, why: "off")
-            clients[name] = nil
-            Log.log("hands-free: \(name) unregistered")
-        }
     }
 
     private func closed(_ connection: Connection) {
@@ -983,7 +948,7 @@ struct Unchecked<Value>: @unchecked Sendable {
 // MARK: - A connection
 
 /// Where a control client's messages go, and whether it is playing sound of
-/// its own on the Mac: a socket `Connection`, or a client inside this app.
+/// its own on the Mac: a socket `Connection`.
 /// Called on the service's queue.
 protocol HandsFreeClientLink: AnyObject {
     func send(_ message: [String: Any])

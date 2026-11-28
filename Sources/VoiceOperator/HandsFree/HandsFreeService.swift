@@ -1,19 +1,23 @@
 import Foundation
 import Network
 
-/// Hands-free as a service: clients connect, register a trigger word, and turn
-/// hands-free on — on the Mac's microphone, or on a stream of audio they send
-/// (a phone, through Voice Operator's iOS SDK). Nothing listens until a client
-/// asks, and nothing outlives the connection that asked.
+/// Hands-free as a service: clients — consumers — connect, register a trigger
+/// word and any aliases, and turn hands-free on — on the Mac's microphone, or on
+/// a stream of audio they send (a phone, through Voice Operator's iOS SDK).
+/// Nothing listens until a client asks, and nothing outlives the connection
+/// that asked. Every registered consumer listens on every source: words
+/// addressed to it with its word go to it, wherever they were said.
 ///
 /// The protocol is newline-delimited JSON over a Unix socket in Application
 /// Support (`hands-free.sock`, named in `speech-service.json` as
 /// `hands_free_socket`); DESIGN.md "Hands-free" has it in full. In short:
 ///
-/// - A **control** connection says `hello` with its client name and trigger
-///   word, then `start` (`source: "mac"`) or `stop`. It may say `playing` while
-///   it plays sound of its own on the Mac, which hands-free does not listen
-///   through.
+/// - A **control** connection says `hello` with its client name, trigger
+///   word and `aliases` (each one word; no two consumers may share a word),
+///   then `start` (`source: "mac"`) or `stop`. It may say `playing` while it
+///   plays sound of its own on the Mac, which hands-free does not listen
+///   through, and `attention` (`listening`: `always` or `split`) to move the
+///   user's attention itself.
 /// - A **stream** connection says `hello` with `role: "stream"` for a client
 ///   already registered, then `start` (or `resume` after a dropout), `audio`,
 ///   `playing`, and `stop`. It is the phone's whole session.
@@ -22,8 +26,10 @@ import Network
 ///   sent `sentence`s and `ended`, and says `progress`. No trigger word or
 ///   control connection needed.
 /// - Voice Operator sends each session's `state`, `gauge`, `cue`, `duck`,
-///   `cut-in`, `transcript` and `session-ended` to the connection that started
-///   it, and `ack`s stream audio.
+///   `cut-in` and `session-ended` to the connection that started it (the
+///   source's owner), and `ack`s stream audio. A `transcript` goes to the
+///   consumer it is for: on the source's connection when that is the owner,
+///   on its control connection when it is another consumer.
 ///
 /// One session per client: starting one ends the client's other. The Mac's
 /// microphone is held by one client at a time: a client starting hands-free
@@ -77,7 +83,8 @@ final class HandsFreeService: @unchecked Sendable {
 
     private struct Client {
         let name: String
-        let trigger: String
+        /// The trigger word, then its aliases: lowercased, one word each.
+        let words: [String]
         let connection: HandsFreeClientLink
     }
 
@@ -170,7 +177,7 @@ final class HandsFreeService: @unchecked Sendable {
     func stop() {
         queue.sync {
             for session in Array(streams.values) { end(session, why: "restarting") }
-            if let mac { for client in mac.engine.clients { stopMac(client, why: "restarting") } }
+            if let mac { stopMac(mac.engine.owner, why: "restarting") }
             listener?.cancel()
             listener = nil
         }
@@ -192,7 +199,7 @@ final class HandsFreeService: @unchecked Sendable {
             case .resumed:
                 mac.engine.sourceStarted(reopened: true)
             case .gaveUp:
-                for client in mac.engine.clients { stopMac(client, why: "microphone") }
+                stopMac(mac.engine.owner, why: "microphone")
             }
         }
     }
@@ -202,16 +209,16 @@ final class HandsFreeService: @unchecked Sendable {
         queue.sync {
             var sessions: [[String: Any]] = []
             if let mac {
-                for client in mac.engine.clients {
-                    sessions.append(["client": client, "source": "mac", "phase": mac.engine.phase.rawValue])
-                }
+                sessions.append(["client": mac.engine.owner, "source": "mac", "phase": mac.engine.phase.rawValue])
             }
             for session in streams.values {
                 sessions.append(["client": session.client, "source": "stream", "device": session.device,
                                  "phase": session.engine.phase.rawValue, "connected": session.connection != nil,
                                  "route": session.route?.rawValue ?? "unknown"])
             }
-            return ["clients": clients.keys.sorted(), "sessions": sessions, "echoExperiment": host.echoExperiment,
+            let focus = mac?.engine.focus ?? streams.values.first?.engine.focus
+            return ["clients": clients.keys.sorted(), "sessions": sessions, "focus": focus.map { $0 as Any } ?? NSNull(),
+                    "echoExperiment": host.echoExperiment,
                     "macRoute": host.route.rawValue]
         }
     }
@@ -251,11 +258,9 @@ final class HandsFreeService: @unchecked Sendable {
         case (.control, "stop"):
             stopClient(connection.client, why: "off", finishing: true)
         case (.control, "attention"):
-            guard let engine = mac?.engine, engine.clients.contains(connection.client) else { return }
-            Self.setAttention(engine, message, by: connection.client, reply: connection)
+            setAttention(message, by: connection.client, reply: connection)
         case (.stream, "attention"):
-            guard let session = connection.session else { return }
-            Self.setAttention(session.engine, message, by: session.client, reply: connection)
+            setAttention(message, by: connection.client, reply: connection)
         case (.control, "playing"):
             connection.playing = message["on"] as? Bool ?? false
             if !connection.playing { connection.playingEndedAt = Date() }
@@ -292,16 +297,28 @@ final class HandsFreeService: @unchecked Sendable {
         }
     }
 
-    /// `{"type":"attention","state":"engaged"|"lapsed"|"dismissed","closesAt":ms|null}`:
-    /// the client says where its attention is (`HandsFreeEngine.setAttention`).
-    private static func setAttention(_ engine: HandsFreeEngine, _ message: [String: Any], by client: String,
-                                     reply: Connection) {
-        guard let state = (message["state"] as? String).flatMap(HandsFreeEngine.Attention.init(rawValue:)) else {
-            reply.send(["type": "error", "error": "unknown_attention", "detail": "\(message["state"] ?? "none")"])
+    /// `{"type":"attention","listening":"always"|"split"}`: a consumer moves
+    /// the user's attention itself — always listening to it, or split
+    /// attention — as when the user typed "stop talking" to it. No cue: the
+    /// user did not say it here.
+    private func setAttention(_ message: [String: Any], by client: String, reply: Connection) {
+        let focus: String?
+        switch message["listening"] as? String {
+        case "always": focus = client
+        case "split": focus = nil
+        default:
+            reply.send(["type": "error", "error": "unknown_attention", "detail": "\(message["listening"] ?? "none")"])
             return
         }
-        engine.setAttention(state, closesAt: message["closesAt"] as? Double, by: client)
+        follow(focus, why: "\(client) said so", except: nil)
     }
+
+    /// Every source follows the user's attention, which is theirs, not a source's.
+    private func follow(_ focus: String?, why: String, except source: HandsFreeEngine?) {
+        for engine in engines where engine !== source { engine.setFocus(focus, why: why) }
+    }
+
+    private var engines: [HandsFreeEngine] { (mac.map { [$0.engine] } ?? []) + streams.values.map(\.engine) }
 
     private func hello(_ message: [String: Any], from connection: Connection) {
         func refuse(_ error: String, _ detail: String) {
@@ -340,7 +357,8 @@ final class HandsFreeService: @unchecked Sendable {
             connection.send(["type": "welcome", "protocol": Self.protocolVersion])
             return
         }
-        if let refusal = register(name, trigger: message["trigger"] as? String, link: connection) {
+        if let refusal = register(name, trigger: message["trigger"] as? String, aliases: message["aliases"],
+                                  link: connection) {
             refuse(refusal.error, refusal.detail)
             return
         }
@@ -354,20 +372,48 @@ final class HandsFreeService: @unchecked Sendable {
         let detail: String
     }
 
-    /// A control client's registration, on the socket or in this app: refused
-    /// for a trigger that is not one word, a name already connected, or a word
-    /// another client has.
-    private func register(_ name: String, trigger: String?, link: HandsFreeClientLink) -> Refusal? {
-        guard let trigger = trigger.map(HandsFreePhrases.spokenWords), trigger.count == 1 else {
-            return Refusal(error: "invalid_trigger", detail: "a trigger word: one word")
+    /// A control client's registration: refused for a trigger word or alias
+    /// that is not one word, a name already connected, or a word — trigger or
+    /// alias — another client has. The consumer listens on every source from
+    /// here on, those already listening included.
+    private func register(_ name: String, trigger: String?, aliases: Any?, link: HandsFreeClientLink) -> Refusal? {
+        let words: [String]
+        switch Self.words(trigger: trigger, aliases: aliases) {
+        case .success(let valid): words = valid
+        case .failure(let refusal): return refusal
         }
         guard clients[name] == nil else { return Refusal(error: "client_taken", detail: "\(name) is already connected") }
-        if let other = clients.values.first(where: { $0.trigger == trigger[0] }) {
-            return Refusal(error: "trigger_taken", detail: "\"\(trigger[0])\" belongs to \(other.name)")
+        for other in clients.values {
+            if let shared = words.first(where: other.words.contains) {
+                return Refusal(error: "trigger_taken", detail: "\"\(shared)\" belongs to \(other.name)")
+            }
         }
-        clients[name] = Client(name: name, trigger: trigger[0], connection: link)
-        Log.log("hands-free: \(name) registered \"\(trigger[0])\"")
+        clients[name] = Client(name: name, words: words, connection: link)
+        for engine in engines { engine.addClient(name, words: words) }
+        Log.log("hands-free: \(name) registered \(words.map { "\"\($0)\"" }.joined(separator: ", "))")
         return nil
+    }
+
+    /// A registration's words, the trigger word first: each one spoken word,
+    /// lowercased, without repeats.
+    static func words(trigger: String?, aliases: Any?) -> Result<[String], Refusal> {
+        guard let trigger = trigger.map(HandsFreePhrases.spokenWords), trigger.count == 1 else {
+            return .failure(Refusal(error: "invalid_trigger", detail: "a trigger word: one word"))
+        }
+        var words = trigger
+        if let aliases {
+            guard let list = aliases as? [String] else {
+                return .failure(Refusal(error: "invalid_alias", detail: "aliases: a list of words"))
+            }
+            for alias in list {
+                let spoken = HandsFreePhrases.spokenWords(alias)
+                guard spoken.count == 1 else {
+                    return .failure(Refusal(error: "invalid_alias", detail: "\"\(alias)\": an alias is one word"))
+                }
+                if !words.contains(spoken[0]) { words.append(spoken[0]) }
+            }
+        }
+        return .success(words)
     }
 
     private func closed(_ connection: Connection) {
@@ -378,6 +424,7 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: \(connection.client) disconnected")
             stopClient(connection.client, why: "disconnected")
             clients[connection.client] = nil
+            for engine in engines { engine.removeClient(connection.client) }
         case .stream:
             if let session = connection.session { suspend(session) }
         case .speaker:
@@ -389,8 +436,8 @@ final class HandsFreeService: @unchecked Sendable {
 
     /// `finishing`: turned off on purpose, so a dictation under way is finished and sent first (`HandsFreeEngine.stop`).
     private func stopClient(_ client: String, why: String, finishing: Bool = false) {
-        if mac?.engine.clients.contains(client) == true {
-            if finishing, let engine = mac?.engine, engine.clients == [client] {
+        if let engine = mac?.engine, engine.owner == client {
+            if finishing {
                 engine.stop { [weak self] in self?.stopMac(client, why: why) }
             } else {
                 stopMac(client, why: why)
@@ -419,17 +466,17 @@ final class HandsFreeService: @unchecked Sendable {
         // One session per client.
         for session in streams.values where session.client == client { end(session, why: "replaced") }
         if let mac {
-            guard !mac.engine.clients.contains(client) else { return }
+            guard mac.engine.owner != client else { return }
             // The Mac's microphone is one client's at a time: whoever had it is told who took it.
-            for other in mac.engine.clients { stopMac(other, why: "taken", by: client) }
+            stopMac(mac.engine.owner, why: "taken", by: client)
             Log.log("hands-free: \(client) took the Mac's microphone")
         }
-        let engine = makeEngine(owner: client, trigger: registered.trigger, sessionKey: "mac") { [weak self] outgoing in
+        let engine = makeEngine(owner: client, words: registered.words, sessionKey: "mac") { [weak self] outgoing in
             self?.deliverMac(outgoing)
         }
         engine.sourceState = { [weak self] in self?.macState() ?? .init() }
         mac = MacSource(engine: engine)
-        registered.connection.send(["type": "session", "source": "mac", "conversationMs": Self.conversationMs])
+        registered.connection.send(["type": "session", "source": "mac"])
         Log.log("hands-free: \(client) turned it on, on the Mac's microphone")
         let queue = self.queue
         setMicrophoneListener?({ [weak self, weak engine] data, hostTime in
@@ -443,14 +490,12 @@ final class HandsFreeService: @unchecked Sendable {
     }
 
     private func stopMac(_ client: String, why: String, by taker: String? = nil) {
-        guard let mac, mac.engine.clients.contains(client) else { return }
+        guard let mac, mac.engine.owner == client else { return }
         // The engine's last word (`state` off) goes before the session's end, not after it.
-        if mac.engine.clients.count == 1 { mac.engine.sourceStopped(final: true) }
+        mac.engine.sourceStopped(final: true)
         var ended: [String: Any] = ["type": "session-ended", "why": why]
         if let taker { ended["by"] = taker }
         clients[client]?.connection.send(ended)
-        mac.engine.removeClient(client)
-        guard mac.engine.clients.isEmpty else { return }
         self.mac = nil
         setBusy("mac", false)
         setMacLook(nil)
@@ -515,9 +560,9 @@ final class HandsFreeService: @unchecked Sendable {
     }
 
     private func deliverMac(_ outgoing: HandsFreeEngine.Outgoing) {
-        let targets = outgoing.client.map { [$0] } ?? (mac?.engine.clients ?? [])
-        for name in targets { clients[name]?.connection.send(Self.wire(outgoing.event)) }
-        if case .state(let phase, let conversation, _, _, _, _, _, _) = outgoing.event {
+        guard let owner = mac?.engine.owner else { return }
+        clients[outgoing.client ?? owner]?.connection.send(Self.wire(outgoing.event))
+        if case .state(let phase, let conversation, _, _, _) = outgoing.event {
             setBusy("mac", phase == .hearing || phase == .sending)
             switch phase {
             case .off: setMacLook(nil)
@@ -525,10 +570,6 @@ final class HandsFreeService: @unchecked Sendable {
             case .hearing: setMacLook(.hearing)
             case .sending: setMacLook(.sending)
             }
-        }
-        // "Let me turn this off" ends hands-free hands-free: after the words and the cue have gone.
-        if case .transcript(_, _, _, _, true, _) = outgoing.event, let client = outgoing.client {
-            queue.async { [weak self] in self?.stopMac(client, why: "shutdown") }
         }
     }
 
@@ -546,20 +587,20 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         // One session per client.
-        if mac?.engine.clients.contains(client) == true { stopMac(client, why: "replaced") }
+        if mac?.engine.owner == client { stopMac(client, why: "replaced") }
         for other in streams.values where other.client == client { end(other, why: "replaced") }
         let id = UUID().uuidString.lowercased()
         var session: StreamSession?
-        let engine = makeEngine(owner: client, trigger: registered.trigger, sessionKey: id) { [weak self] outgoing in
+        let engine = makeEngine(owner: client, words: registered.words, sessionKey: id) { [weak self] outgoing in
             guard let self, let session else { return }
-            session.connection?.send(Self.wire(outgoing.event))
-            if case .state(let phase, _, _, _, _, _, _, _) = outgoing.event {
-                self.setBusy(id, phase == .hearing || phase == .sending)
+            // The owner's on its stream; another consumer's words on its control connection.
+            if let target = outgoing.client, target != session.client {
+                self.clients[target]?.connection.send(Self.wire(outgoing.event))
+            } else {
+                session.connection?.send(Self.wire(outgoing.event))
             }
-            if case .transcript(_, _, _, _, true, _) = outgoing.event {
-                self.queue.async { [weak self, weak session] in
-                    if let self, let session { self.end(session, why: "shutdown") }
-                }
+            if case .state(let phase, _, _, _, _) = outgoing.event {
+                self.setBusy(id, phase == .hearing || phase == .sending)
             }
         }
         let created = StreamSession(id: id, client: client, device: connection.device, engine: engine, resampler: resampler)
@@ -571,7 +612,7 @@ final class HandsFreeService: @unchecked Sendable {
         streams[id] = created
         connection.session = created
         created.connection = connection
-        connection.send(["type": "session", "source": "stream", "session": id, "conversationMs": Self.conversationMs])
+        connection.send(["type": "session", "source": "stream", "session": id])
         Log.log("hands-free: \(client) turned it on, streaming from \(connection.device)")
         engine.sourceStarted()
         sendSetup(created)
@@ -705,7 +746,7 @@ final class HandsFreeService: @unchecked Sendable {
         let route = host.route
         let message: [String: Any] = ["type": "setup", "route": route.rawValue,
                                       "echoExperiment": echoExperimentWord(active: host.speakers)]
-        for client in mac.engine.clients { clients[client]?.connection.send(message) }
+        clients[mac.engine.owner]?.connection.send(message)
     }
 
     private func sendSetup(_ session: StreamSession) {
@@ -715,11 +756,11 @@ final class HandsFreeService: @unchecked Sendable {
 
     // MARK: - Engines
 
-    private func makeEngine(owner: String, trigger: String, sessionKey: String,
+    private func makeEngine(owner: String, words: [String], sessionKey: String,
                             emit: @escaping (HandsFreeEngine.Outgoing) -> Void) -> HandsFreeEngine {
         let queue = self.queue
         let record = self.record
-        let deps = HandsFreeEngine.Deps(
+        var deps = HandsFreeEngine.Deps(
             check: { clip, done in
                 let pcm = Self.data(clip)
                 let done = Unchecked(done)
@@ -727,7 +768,7 @@ final class HandsFreeService: @unchecked Sendable {
                     let answer: HandsFreeEngine.CheckAnswer
                     do {
                         let result = try await WakeWordCheck.check(pcm: pcm, sampleRate: HandsFreeAudio.sampleRate,
-                                                                   word: trigger, match: .speech)
+                                                                   word: words[0], match: .speech)
                         answer = .heard(result.heard)
                         record.write("check", ["heard": result.heard, "elapsedMs": result.elapsedMs, "source": sessionKey],
                                      clip: pcm, label: "check")
@@ -755,7 +796,14 @@ final class HandsFreeService: @unchecked Sendable {
             log: { Log.log("hands-free: \($0)") },
             continuousTurn: { [weak self] in self?.miniModel?.stream() },
             isEcho: { RecentSpeech.shared.isEcho($0) })
-        let engine = HandsFreeEngine(owner: owner, trigger: trigger, scorer: EnergyScorer(), deps: deps)
+        var engineRef: HandsFreeEngine?
+        deps.focusChanged = { [weak self] focus in
+            guard let self, let engine = engineRef else { return }
+            self.follow(focus, why: "said on another source", except: engine)
+        }
+        let engine = HandsFreeEngine(owner: owner, words: words, scorer: EnergyScorer(), deps: deps)
+        engineRef = engine
+        for other in clients.values where other.name != owner { engine.addClient(other.name, words: other.words) }
         if let url = SileroVAD.bundledModelURL() {
             do { engine.setScorer(try SileroVAD(modelURL: url)) } catch {
                 Log.log("hands-free: speech detector unavailable (\(error)) — using loudness, which hears music as speech")
@@ -785,20 +833,13 @@ final class HandsFreeService: @unchecked Sendable {
 
     // MARK: - Wire format
 
-    /// How long the user wants attention to stay engaged through quiet (the
-    /// menu's Hands-Free Listening Timeout), told to each client with its
-    /// `session`. Only a suggestion: letting it lapse is the client's.
-    static var conversationMs: Double { HandsFreePreferences.conversationTimeout.ms }
-
     static func wire(_ event: HandsFreeEngine.Event) -> [String: Any] {
         func opt(_ value: Double?) -> Any { value.map { $0 } ?? NSNull() }
         switch event {
-        case .state(let phase, let conversation, let closesAt, let checking, let pending, let standingAside, let quiet,
-                    let attention):
-            return ["type": "state", "phase": phase.rawValue, "conversation": conversation,
-                    "closesAt": opt(closesAt), "checking": checking, "pending": pending,
-                    "standingAside": standingAside.map { $0.rawValue as Any } ?? NSNull(), "quiet": quiet,
-                    "attention": attention.rawValue]
+        case .state(let phase, let conversation, let checking, let standingAside, let focus):
+            return ["type": "state", "phase": phase.rawValue, "conversation": conversation, "checking": checking,
+                    "standingAside": standingAside.map { $0.rawValue as Any } ?? NSNull(),
+                    "focus": focus.map { $0 as Any } ?? NSNull()]
         case .gauge(let g):
             return ["type": "gauge", "quietSince": opt(g.quietSince), "patienceMs": opt(g.patienceMs),
                     "mini": opt(g.mini), "miniPeak": opt(g.miniPeak), "miniThreshold": g.miniThreshold]
@@ -812,9 +853,10 @@ final class HandsFreeService: @unchecked Sendable {
             return ["type": "not-trigger", "heard": heard, "throughEcho": throughEcho, "echo": echo]
         case .cutIn(let msAgo):
             return ["type": "cut-in", "msAgo": msAgo, "at": Date().timeIntervalSince1970 * 1000 - Double(msAgo)]
-        case .transcript(let text, let trigger, let interrupted, let reason, let shutdown, let timing):
+        case .transcript(let text, let trigger, let body, let interrupted, let reason, let command, let timing):
             var message: [String: Any] = ["type": "transcript", "text": text, "trigger": trigger.map { $0 as Any } ?? NSNull(),
-                                          "interrupted": interrupted, "reason": reason, "shutdown": shutdown]
+                                          "body": body, "interrupted": interrupted, "reason": reason,
+                                          "command": command.map { $0.rawValue as Any } ?? NSNull()]
             if let timing {
                 message["startedAt"] = timing.startedAt
                 message["words"] = timing.words.map { ["word": $0.word, "startMs": $0.startMs, "endMs": $0.endMs] as [String: Any] }

@@ -2,38 +2,52 @@ import XCTest
 @testable import VoiceOperator
 
 final class HandsFreePhrasesTests: XCTestCase {
-    func testTriggerIsTheFirstWordOnly() {
-        let triggers = ["control", "jarvis"]
-        XCTAssertEqual(HandsFreePhrases.trigger(in: "Control, what is", among: triggers), "control")
-        XCTAssertEqual(HandsFreePhrases.trigger(in: "Control.", among: triggers), "control")
-        XCTAssertEqual(HandsFreePhrases.trigger(in: "Jarvis, lights", among: triggers), "jarvis")
-        XCTAssertNil(HandsFreePhrases.trigger(in: "It is under control", among: triggers))
-        XCTAssertNil(HandsFreePhrases.trigger(in: "Controller", among: triggers))
-        XCTAssertNil(HandsFreePhrases.trigger(in: "", among: triggers))
+    private let consumers = ["spaceterm": ["control", "patrol"], "home": ["jarvis"]]
+
+    func testTheAddresseeIsTheFirstWordOnly() {
+        XCTAssertEqual(HandsFreePhrases.addressee(of: "Control, what is", among: consumers), "spaceterm")
+        XCTAssertEqual(HandsFreePhrases.addressee(of: "Control.", among: consumers), "spaceterm")
+        XCTAssertEqual(HandsFreePhrases.addressee(of: "Jarvis, lights", among: consumers), "home")
+        XCTAssertNil(HandsFreePhrases.addressee(of: "It is under control", among: consumers))
+        XCTAssertNil(HandsFreePhrases.addressee(of: "Controller", among: consumers))
+        XCTAssertNil(HandsFreePhrases.addressee(of: "", among: consumers))
     }
 
-    func testClaudeIsHeardAsClodOrClawedToo() {
-        for heard in ["Claude, what next", "Clod, what next", "Clawed. What next", "clawed what next"] {
-            XCTAssertEqual(HandsFreePhrases.trigger(in: heard, among: ["control", "claude"]), "claude", heard)
+    func testAnAliasIsTheSameConsumer() {
+        for heard in ["Patrol, what next", "patrol. What next", "Patrol"] {
+            XCTAssertEqual(HandsFreePhrases.addressee(of: heard, among: consumers), "spaceterm", heard)
         }
-        XCTAssertNil(HandsFreePhrases.trigger(in: "Clod, what next", among: ["control"]))
-        XCTAssertNil(HandsFreePhrases.trigger(in: "Cloud, what next", among: ["claude"]))
-        XCTAssertTrue(HandsFreePhrases.isShutdown("Clawed, shutdown.", trigger: "claude"))
-        XCTAssertTrue(HandsFreePhrases.isStopListening("Clod, stop listening", trigger: "claude"))
+        XCTAssertNil(HandsFreePhrases.addressee(of: "On patrol tonight", among: consumers))
     }
 
-    func testWordsInTheConversationWindow() {
-        XCTAssertTrue(HandsFreePhrases.judge("Yes.", triggers: ["control"]).words)
-        XCTAssertTrue(HandsFreePhrases.judge("No, tell Evan.", triggers: ["control"]).words)
-        let control = HandsFreePhrases.judge("Control.", triggers: ["control"])
+    func testControlsIsControl() {
+        for heard in ["Control's Kevin done?", "Control\u{2019}s Kevin done?"] {
+            XCTAssertEqual(HandsFreePhrases.addressee(of: heard, among: consumers), "spaceterm", heard)
+        }
+    }
+
+    func testTheBodyIsWhatFollowsTheWord() {
+        let words = ["control", "patrol"]
+        XCTAssertEqual(HandsFreePhrases.body("Control, what is Kevin doing?", words: words), "what is Kevin doing?")
+        XCTAssertEqual(HandsFreePhrases.body("  Patrol — tell Evan.", words: words), "tell Evan.")
+        XCTAssertEqual(HandsFreePhrases.body("Control.", words: words), "")
+        XCTAssertEqual(HandsFreePhrases.body("Control's Kevin done?", words: words), "Kevin done?")
+        XCTAssertEqual(HandsFreePhrases.body("Yes, tell Evan.", words: words), "Yes, tell Evan.")
+        XCTAssertEqual(HandsFreePhrases.body("Under control.", words: words), "Under control.")
+    }
+
+    func testWordsAlwaysListening() {
+        XCTAssertTrue(HandsFreePhrases.judge("Yes.", consumers: consumers).words)
+        XCTAssertTrue(HandsFreePhrases.judge("No, tell Evan.", consumers: consumers).words)
+        let control = HandsFreePhrases.judge("Control.", consumers: consumers)
         XCTAssertTrue(control.words)
-        XCTAssertEqual(control.trigger, "control")
+        XCTAssertEqual(control.addressee, "spaceterm")
     }
 
     func testFillerIsNotWords() {
-        XCTAssertFalse(HandsFreePhrases.judge("Hmm.", triggers: []).words)
-        XCTAssertFalse(HandsFreePhrases.judge("Uh, um", triggers: []).words)
-        XCTAssertFalse(HandsFreePhrases.judge("", triggers: []).words)
+        XCTAssertFalse(HandsFreePhrases.judge("Hmm.", consumers: [:]).words)
+        XCTAssertFalse(HandsFreePhrases.judge("Uh, um", consumers: [:]).words)
+        XCTAssertFalse(HandsFreePhrases.judge("", consumers: [:]).words)
     }
 
     func testIgnoredPhrasesComeOutWhole() {
@@ -42,49 +56,56 @@ final class HandsFreePhrasesTests: XCTestCase {
         XCTAssertEqual(HandsFreePhrases.withoutIgnored(["thank", "kevin"], ignored: ignored), ["thank", "kevin"])
     }
 
-    func testShutdownHoweverDictationWritesIt() {
-        for text in ["Control, shutdown.", "Control shut down", "control. Shut down!", "Control — shut-down", "CONTROL, SHUTDOWN"] {
-            XCTAssertTrue(HandsFreePhrases.isShutdown(text, trigger: "control"), text)
-        }
-        XCTAssertTrue(HandsFreePhrases.isShutdown("Shutdown.", trigger: "control"))
-        XCTAssertTrue(HandsFreePhrases.isShutdown("shut down", trigger: "control"))
-    }
+    // MARK: - Commands
 
-    func testLetMeTurnThisOffWithOrWithoutTheTrigger() {
-        for text in ["Let me turn this off.", "let me turn this off", "Lemme turn this off.", "Control, let me turn this off.", "Let me turn this off!"] {
-            XCTAssertTrue(HandsFreePhrases.isShutdown(text, trigger: "control"), text)
+    private let words = ["control", "patrol"]
+
+    func testAlwaysListening() {
+        for text in ["Control, always listening.", "Control always listen", "Patrol, sidebar.", "Control, side bar!",
+                     "Always listening", "Sidebar."] {
+            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .alwaysListening, text)
         }
     }
 
-    func testShutdownNeverInsideALongerRequest() {
-        for text in ["Control, shut down the server.", "Did Kevin shut down the build?", "shutdown now",
-                     "Control, shutdown, then tell Kevin", "", "Let me turn this off and on again.",
-                     "let me turn this off for you", "So let me turn this off.", "Let me turn it off.",
-                     "Control.", "Control, control."] {
-            XCTAssertFalse(HandsFreePhrases.isShutdown(text, trigger: "control"), text)
-        }
-    }
-
-    func testStopListeningWithOrWithoutTheTrigger() {
+    func testStopListeningWithOrWithoutTheWord() {
         for text in ["Stop listening.", "stop listening", "Control, stop listening.", "STOP LISTENING!", "Control — stop listening"] {
-            XCTAssertTrue(HandsFreePhrases.isStopListening(text, trigger: "control"), text)
+            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .stopListening, text)
         }
         for text in ["Stop listening to Kevin.", "Tell Kevin to stop listening.", "Stop.", "Listening", "",
                      "Control, control, stop listening", "Don't stop listening"] {
-            XCTAssertFalse(HandsFreePhrases.isStopListening(text, trigger: "control"), text)
+            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
         }
-        XCTAssertFalse(HandsFreePhrases.isShutdown("Stop listening.", trigger: "control"))
     }
 
-    func testWakeFreeShutdown() {
-        XCTAssertEqual(HandsFreePhrases.wakeFreeShutdown("Let me turn this off."), .whole)
-        XCTAssertEqual(HandsFreePhrases.wakeFreeShutdown("Lemme turn this off"), .whole)
-        for heard in ["Let me", "Let me turn", "let me turn this", "Lemme turn"] {
-            XCTAssertEqual(HandsFreePhrases.wakeFreeShutdown(heard), .start, heard)
+    func testQuietPhrasesHoweverDictationWritesThem() {
+        for text in ["Control, shutdown.", "Control shut down", "control. Shut down!", "Control — shut-down", "CONTROL, SHUTDOWN",
+                     "Shutdown.", "Stop talking.", "Control, stop talking", "Stop conversation.", "Stop the conversation",
+                     "End conversation.", "Control, end the conversation.", "Let me turn this off.", "Lemme turn this off",
+                     "Let me turn this thing off.", "Control, let me turn this thing off"] {
+            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .quiet, text)
         }
-        for heard in ["", "Let", "Control.", "Shutdown.", "Control, let me turn this off.", "Let me think",
-                      "Let us turn", "Let me turn this off now", "Please let me"] {
-            XCTAssertNil(HandsFreePhrases.wakeFreeShutdown(heard), heard)
+    }
+
+    func testCommandsNeverInsideALongerRequest() {
+        for text in ["Control, shut down the server.", "Did Kevin shut down the build?", "shutdown now",
+                     "Control, shutdown, then tell Kevin", "", "Let me turn this off and on again.",
+                     "let me turn this off for you", "So let me turn this off.", "Let me turn it off.",
+                     "Control.", "Control, control.", "Stop talking to Kevin.", "Is it always listening?",
+                     "Open the sidebar."] {
+            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
+        }
+    }
+
+    func testQuietWithoutAWord() {
+        for heard in ["Let me turn this off.", "Lemme turn this thing off", "Stop talking", "End the conversation.", "Shutdown"] {
+            XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet(heard), .whole, heard)
+        }
+        for heard in ["Let me", "Let me turn", "let me turn this", "Lemme turn", "Stop", "Stop the", "End", "Shut"] {
+            XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet(heard), .start, heard)
+        }
+        for heard in ["", "Let", "Control.", "Control, let me turn this off.", "Let me think", "Stop it", "Ending",
+                      "Let us turn", "Let me turn this off now", "Please let me", "Stop listening"] {
+            XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
         }
     }
 }

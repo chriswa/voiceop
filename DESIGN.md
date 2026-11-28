@@ -946,11 +946,11 @@ hands-free:
 
 | Client sends | Meaning |
 | --- | --- |
-| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control"}` | Register. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `client_taken`, `trigger_taken`) and the connection is closed. Registration lasts as long as the connection. |
+| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control","aliases":["patrol"]}` | Register a consumer: its trigger word, and `aliases` (optional) it is often heard as — each one word, and each counting as the trigger word. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `invalid_alias`, `client_taken`, `trigger_taken` — no two consumers may share a word, trigger or alias) and the connection is closed. Registration lasts as long as the connection; while it does, the consumer listens on every source, whoever started it. |
 | `{"type":"start","source":"mac"}` | Hands-free on, on the Mac's microphone. Answered with `session`. |
-| `{"type":"stop"}` | Off, wherever it is on. A dictation under way (on the Mac's microphone with no other client on it, or on the client's streams) is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out, then `session-ended {why:"off"}`. Nothing heard after the `stop` is dictated; a transcription that takes over 10 s is dropped. |
+| `{"type":"stop"}` | Off, wherever the client turned it on. A dictation under way is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out, then `session-ended {why:"off"}`. Nothing heard after the `stop` is dictated; a transcription that takes over 10 s is dropped. |
 | `{"type":"playing","on":bool}` | The client is playing sound of its own on the Mac (a cue): not listened through, plus a tail. |
-| `{"type":"attention","state":"engaged"\|"lapsed"\|"dismissed","closesAt":ms\|null}` | The client's attention, on its Mac session (see "Attention" below). |
+| `{"type":"attention","listening":"always"\|"split"}` | Move the user's attention, on every source (see "Attention" below): always listening to this client, or split attention. No cue: for what the user did elsewhere, such as typing "stop talking". |
 
 **Stream connection** — a device's audio, for a client already registered:
 
@@ -962,47 +962,58 @@ hands-free:
 | `{"type":"audio","at":<n>,"data":<base64 s16le mono>}` | `at` is the 16 kHz sample position of the chunk's first sample (at the stream's own rate it is converted). Overlap with what was received is dropped; a hole resets listening. Acked about once a second: `ack {at}` — the SDK may forget audio before it. |
 | `{"type":"playing","on":bool,"speech":bool,"echoCancelled":bool}` | The device is playing; `speech`: the client's voice, which hands-free turns down for the user and can cut off; `echoCancelled`: the microphone does not hear it. |
 | `{"type":"route","route":"ear"\|"open"\|"unsure","voiceProcessing":bool}` | Where the device's sound goes, and whether its echo cancellation is on. Sent on change and after a resume. The echo experiment acts only on `open` with `voiceProcessing`. |
-| `{"type":"attention",…}` | The client's attention, on this stream's session (see "Attention" below). |
+| `{"type":"attention",…}` | As on the control connection. |
 | `{"type":"stop"}` | Off. A dictation under way is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out on this connection, then `session-ended {why:"off"}` — keep the connection open until that arrives. Audio sent after the `stop` is ignored; a transcription that takes over 10 s is dropped. A stream that drops (or a session that is lost) abandons a dictation instead. |
 
 Audio a resumed stream replays from more than 2 s ago resets listening unless a
 dictation was under way: it is history, not the user talking now.
 
-**Attention.** Whether the user needs the trigger word is the client's
-attention (`HandsFreeEngine.Attention`), and only the client changes it — never
-the engine, on a trigger word, a clock or a count:
+**Attention** is the user's, across every source, and Voice Operator keeps it
+(`HandsFreeEngine.focus`). It is one of two modes:
 
-- `engaged`: the conversation window. Any words start a dictation.
-- `lapsed`: the client let it go, on a timeout of its own, and the user may not
-  know: speech without the trigger word gets the alarm (`notWakeWord`) and the
-  "deciding" beep before it. A session starts here, until the client says.
-- `dismissed`: the user ended it ("stop listening", "stop talking") and knows:
-  speech without the trigger word gets nothing, not even the deciding beep.
+- **Always listening** to one consumer (its `focus`): any words start a
+  dictation, and go to it — except words that begin with another consumer's
+  word or alias, which go to that one, the focus staying where it was. A
+  session starts here, always listening to the client that turned it on.
+- **Split attention** (no focus): only words that begin with a consumer's word
+  or alias go anywhere, each to its consumer, and the next words need one
+  again. Everything else is ignored, silently: no alarm, no deciding beep.
 
-Leaving `engaged` plays `conversationClosed`; moving between `lapsed` and
-`dismissed` plays nothing. Only the client whose window it is can end it. What
-the client decides by: `state.quiet` (nobody speaking on the source — not the
-user, not our voice — and nothing checked, dictated or stood aside for), every
-`not-trigger`, and every `notWakeWord` cue. Spaceterm
-(`src/server/hands-free-attention.ts`) keeps it this way: engaged as a session
-starts and whenever the user speaks to it, lapsed after `conversationMs` of
-quiet, dismissed after three alarms or when the user says to stop listening.
-Recognising "stop listening" is the client's too: Voice Operator sends it as an
-ordinary transcript.
+Nothing moves it on a clock, a count, or a trigger word alone — only a command
+(`HandsFreePhrases.Command`), acted on the moment the words are transcribed, or
+a client's `attention`. Commands count only as the whole utterance, with or
+without a consumer's word first:
 
-**Voice Operator sends**, on the connection that started the session:
+- `always-listening` — "always listening", "always listen", "sidebar": the
+  consumer it was said to gets the focus ("Control, sidebar").
+- `stop-listening` — "stop listening": split attention.
+- `quiet` — "stop talking", "stop (the) conversation", "end (the)
+  conversation", "shutdown", "let me turn this off", "let me turn this thing
+  off": split attention, and the consumer goes quiet (its voice off, its
+  replies off — its own business). Said with a consumer's word, to that one;
+  without, to every consumer — and heard without one even in split attention:
+  speech that starts like one is watched until it ends, and checked whole.
+  Hands-free stays on.
+
+As each utterance's words are transcribed — commands included — the source's
+owner gets the cue for the mode the user is now in: `alwaysListening` (no word
+needed next) or `splitAttention` (a word needed next).
+
+**Voice Operator sends**, on the connection that started the session — except a
+`transcript` for another consumer, which goes on that consumer's control
+connection:
 
 | Message | Meaning |
 | --- | --- |
-| `session {source, session?, conversationMs}` | On. `conversationMs`: the menu's Hands-Free Listening Timeout, a suggestion for how long the client keeps attention engaged through quiet. |
-| `session-ended {why}` | Off: `off`, `shutdown` (said by voice), `replaced`, `lost`, `restarting` (Voice Operator is quitting — a client may keep hands-free on and start it again when it is back), `unsupported_audio`. |
-| `state {phase, conversation, closesAt, checking, pending, standingAside, quiet, attention}` | `phase`: `off`, `listening`, `hearing` (the user is being dictated — hold your own voice), `sending`. `attention`: as the client last set it; `conversation`: it is `engaged`. `closesAt` (wall ms) when the client said the window closes if nobody speaks; null while held open. `quiet`: nobody is speaking on the source, and nothing is checked, dictated or stood aside for — what a client times attention by. `pending`: speech that needs the trigger word is undecided — play a "deciding" beep while true. `standingAside`: while `listening`, why it is not listening to the microphone just now (see "When it does not listen"): `speech` (our own voice is playing where the microphone hears it — Voice Operator on the Mac's speakers, the client's voice on a device without echo cancellation — and its tail), `sound` (the client's other sound, a cue), `dictation` (a Fn dictation has the Mac's microphone); null otherwise. Sent on change. |
+| `session {source, session?}` | On. |
+| `session-ended {why}` | Off: `off`, `replaced`, `lost`, `restarting` (Voice Operator is quitting — a client may keep hands-free on and start it again when it is back), `unsupported_audio`. |
+| `state {phase, conversation, checking, focus, standingAside}` | `phase`: `off`, `listening`, `hearing` (the user is being dictated — hold your own voice), `sending`. `focus`: the client the user is always listening to, null in split attention; `conversation`: always listening. `standingAside`: while `listening`, why it is not listening to the microphone just now (see "When it does not listen"): `speech` (our own voice is playing where the microphone hears it — Voice Operator on the Mac's speakers, the client's voice on a device without echo cancellation — and its tail), `sound` (the client's other sound, a cue), `dictation` (a Fn dictation has the Mac's microphone); null otherwise. Sent on change. |
 | `gauge {quietSince, patienceMs, mini, miniPeak, miniThreshold}` | While dictating: the quiet since `quietSince` (wall ms; null while they talk) ends it at `patienceMs`. `mini` is turn-1-mini's latest answer and `miniPeak` its highest since the pause began (null while they talk), against `miniThreshold` (0.5 on trial; the model card's points are 0.06–0.17): it ends the dictation, 0.5 s after it first reaches the threshold in a silence unless speech comes back first. Data points, sent on change — animate between them. |
-| `cue {name, haptic?}` | `ready`, `dictationStart` (tap), `dictationEnd` (double), `notWakeWord` (the alarm: speech without the trigger word while attention has lapsed — every time; the client counts them and dismisses attention when it has played enough), `conversationClosed` (triple; attention stopped being engaged), `shutdown`, `error`. The client decides how each sounds or feels. |
+| `cue {name, haptic?}` | `ready`, `dictationStart` (tap), `alwaysListening` (double) and `splitAttention` (triple) — one of the two as each utterance's words are transcribed, for the mode the user is now in — and `error`. The source's owner decides how each sounds or feels. |
 | `duck {on}` | Turn the client's voice down (someone is talking over it) or back up. |
-| `not-trigger {heard, throughEcho, echo}` | Speech that needed the trigger word did not start with it: what Apple's model heard, for a client that shows it (Spaceterm ignores it). `throughEcho`: heard while our own voice played, so most likely that voice; `echo`: it matched what that voice just said. Sent whether or not the `notWakeWord` cue is. |
+| `not-trigger {heard, throughEcho, echo}` | Speech that needed the trigger word did not start with it: what Apple's model heard, for a client that shows it (Spaceterm ignores it). `throughEcho`: heard while our own voice played, so most likely that voice; `echo`: it matched what that voice just said. Speech like it is otherwise ignored. |
 | `cut-in {msAgo, at}` | The user cut the client's voice off: they began `msAgo` ms ago (`at`, wall ms), which is as far as they heard it. |
-| `transcript {text, trigger, interrupted, reason, shutdown, startedAt?, words?}` | The dictation, trigger word included — strip it yourself. Empty when nothing was caught; `interrupted`: it cut the client's voice off (with empty text: say you had not finished, and carry on). `shutdown`: "let me turn this off" or "<trigger>, shutdown" — hands-free turns itself off: `session-ended {why:"shutdown"}` follows. `words`: `[{word, startMs, endMs}]`, the trigger word among them, in ms from the first sample of the dictation's audio; `startedAt`: that sample's wall-clock ms ("Word timings"). Absent when the provider gives no timings or audio was lost from the middle of the dictation. |
+| `transcript {text, trigger, body, interrupted, reason, command, startedAt?, words?}` | The dictation, as said. `trigger`: the consumer's trigger word when it was addressed with it or an alias, null when said always listening without one. `body`: the words after that word — what to act on. Empty when nothing was caught; `interrupted`: it cut the client's voice off (with empty text: say you had not finished, and carry on). `command`: `always-listening`, `stop-listening` or `quiet` (see "Attention"), null for words — attention has already moved; act on `quiet` by going quiet, and take the other two as no words. `words`: `[{word, startMs, endMs}]`, the trigger word among them, in ms from the first sample of the dictation's audio; `startedAt`: that sample's wall-clock ms ("Word timings"). Absent when the provider gives no timings or audio was lost from the middle of the dictation. |
 | `setup {route, echoExperiment}` | Where the source's sound goes (`ear`, `open`, `unsure`; null until a stream says), and the echo experiment there: `off` (the checkbox is off), `standby` (on, not acting on this route), `active` (listening through our own voice when it plays). Sent as a session starts or resumes and whenever either changes. |
 | `ack {at}`, `resumed {session, at}` | Stream bookkeeping, above. |
 

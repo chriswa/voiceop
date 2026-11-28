@@ -239,9 +239,9 @@ enum EchoCapture {
                         heard = try await WakeWordCheck.check(pcm: HandsFreeService.data(clip), sampleRate: HandsFreeAudio.sampleRate,
                                                               word: "control", match: .speech).heard
                     } catch { heard = "(check failed: \(error))" }
-                    let verdict = HandsFreePhrases.judge(heard, triggers: ["control"])
+                    let verdict = HandsFreePhrases.judge(heard, consumers: ["spaceterm": ["control"]])
                     print(String(format: "reply %d +%.1fs  %@  said \"%@\" → heard \"%@\"", i + 1, offsetSeconds,
-                                 verdict.trigger != nil ? "CUT IN " : "missed ", p["text"] as? String ?? "", heard))
+                                 verdict.addressee != nil ? "CUT IN " : "missed ", p["text"] as? String ?? "", heard))
                     let name = String(format: "mixes/reply%d-%@-%.1fs.wav", i + 1, (file as NSString).deletingPathExtension, offsetSeconds)
                     try? save(cleaned, to: dir.appendingPathComponent(name))
                 }

@@ -11,8 +11,8 @@ everything kept on the Mac by default:
   socket, your own software can queue speech and be told how far the listener
   got when they interrupt it, transcribe audio captured elsewhere, receive
   command dictations (Ctrl+Fn), and run **hands-free**: always listening for its
-  own trigger word, with a conversation window, end-of-turn detection and
-  barge-in.
+  own trigger word, with always-listening and split-attention modes,
+  end-of-turn detection and barge-in.
 - **An iOS SDK** (`sdk/VoiceOperatorKit`) that gives an iPhone app the same
   hands-free, streaming its microphone to the Mac.
 
@@ -183,19 +183,21 @@ and asks, and nothing outlives that connection. While it is on:
   its score first reaches its threshold in a pause, unless you speak again
   first. A silence timeout (3 s, 4 s at most in a long dictation) is the
   fallback. The transcript goes to the client.
-- Whether you need the trigger word is the client's **attention**, which it
-  sets and Voice Operator follows: **engaged** (the conversation window — any
-  words are taken down), **lapsed** (the client let it go, on a timeout of its
-  own: speech without the trigger word gets an alarm, since you may not know),
-  or **dismissed** (you ended it — "stop listening" — and know: no alarm).
-  Voice Operator never changes it by itself; it reports what the client needs
-  (who is speaking, each alarm it plays), and plays "conversation closed"
-  whenever attention stops being engaged. Spaceterm engages it as hands-free
-  comes on and when you speak to it, lets it lapse after the menu's Hands-Free
-  Listening Timeout of quiet, and dismisses it after three alarms.
+- Several clients can listen at once, each with its own trigger word and
+  aliases ("patrol" for "control"); words go to the one they begin with.
+- Your **attention** is one of two modes. **Always listening** to one client:
+  anything you say goes to it (words for another client still go there).
+  **Split attention**: only words that begin with a client's word go anywhere,
+  and everything else is ignored — for talking with people in the room.
+  Hands-free starts always listening; "<trigger>, always listening" (or
+  "always listen", or "sidebar") moves there, and "stop listening" back. No
+  timeout moves it. After each thing you say, a cue tells you which mode you
+  are in.
 - Talking over the client's own voice turns it down, and cuts it off once it is
   clear you meant it, counted to when you began.
-- "Let me turn this off" — or "<trigger>, shutdown" — turns hands-free off.
+- "Stop talking", "end conversation", "shutdown" or "let me turn this (thing)
+  off" — with or without a trigger word, in either mode — tells the clients to
+  go quiet, and goes to split attention. Hands-free stays on.
 
 It listens on the Mac's microphone (your Fn dictation always takes priority, and
 it does not listen while Voice Operator speaks on the Mac's speakers, so

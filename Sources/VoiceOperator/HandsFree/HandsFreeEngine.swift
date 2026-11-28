@@ -1,8 +1,8 @@
 import Foundation
 
-/// Hands-free mode, for one audio source: start talking with a client's trigger
-/// word — "Control, what's Kevin doing?" — and just keep going, and stop when
-/// you are done.
+/// Hands-free mode, for one audio source: start talking with a consumer's
+/// trigger word — "Control, what's Kevin doing?" — and just keep going, and
+/// stop when you are done.
 ///
 /// Ported from Spaceterm's `src/mobile/hands-free.ts`, which ran on the phone
 /// and in Spaceterm's desktop renderer until hands-free moved here (see
@@ -14,32 +14,33 @@ import Foundation
 /// What the source hears goes through `WakeListener`, scored frame by frame by
 /// the speech detector (Silero), so music or a noisy room is not speech. When
 /// someone starts talking with nobody talking just before, the first second of
-/// it is checked with Apple's on-device model for a leading trigger word. Only
-/// the trigger said first counts. On a match a dictation opens through the
+/// it is checked with Apple's on-device model for a leading trigger word or
+/// alias of one of the consumers listening here (a client: every registered one
+/// listens on every source). Only the word said first counts. On a match a
+/// dictation opens through the
 /// user's transcription provider, fed everything said since the first syllable
 /// out of the listener's buffer, then live — so nothing waits on the check.
 ///
 /// It ends at a pause, when the turn model (turn-1-mini, `TurnOneMini`) says the
 /// speaker has finished and the quiet holds (`checkMiniEnding`), or when a pause
 /// outlasts a patience that grows with how long they have been talking
-/// (`UtteranceEndpointer`). The transcript goes to the client
-/// whose trigger word it was, trigger word and all; the client strips it.
+/// (`UtteranceEndpointer`). The transcript goes to the consumer it was
+/// addressed to, word and all, with its `body` — the words after it.
 ///
-/// Whether the user needs the trigger word is the client's **attention**
-/// (`Attention`), in one of three states: `engaged` — the conversation window:
-/// speech starts a dictation without the trigger word (the check is only that
-/// it was words, not a cough or filler); `lapsed` — the client let it go, on a
-/// timeout of its own, and the user may not know: speech without the trigger
-/// word gets the alarm (`notWakeWord`); `dismissed` — the user ended it
-/// themselves ("stop listening") and knows: speech without the trigger word
-/// gets nothing. Which is the client's to say, and only the client's
-/// (`setAttention`): the engine never changes it by itself, on a trigger word,
-/// on a clock or on a count. It reports what a client needs to decide — `quiet`
-/// in its state (nobody speaking on the source), every `notTrigger`, and every
-/// alarm it plays (the cue, which goes to every client) — and plays
-/// `conversationClosed` whenever attention stops being engaged, so what the
-/// user hears always says what the engine is really listening for. "Let me
-/// turn this off", or "<trigger>, shutdown", ends hands-free altogether.
+/// **Attention** is one of two modes, the user's across every source
+/// (`focus`): **always listening** to one consumer, which hears everything
+/// said without its word — except words addressed to another consumer, which
+/// go there — or **split attention** (no focus), where only words that begin
+/// with a consumer's word go anywhere, and everything else is ignored, silently.
+/// Hands-free starts always listening to the consumer that turned it on.
+/// Nothing changes it on a clock: only a command (`HandsFreePhrases.Command`) —
+/// "<word>, always listening" (or "always listen", or "sidebar"), "stop
+/// listening", or a quiet phrase ("stop talking", "let me turn this off", …,
+/// heard even in split attention without a word, and sent to every consumer) —
+/// or a consumer saying so (`setFocus`). As each utterance's words are
+/// transcribed, the source's owner is given the cue for the mode the user is
+/// now in: `alwaysListening` or `splitAttention`, so they always know whether
+/// the next words need a consumer's word.
 ///
 /// It does not listen while the source says it is playing on a device without
 /// echo cancellation (`HandsFreeSourceState.deaf`), nor while a Fn dictation has
@@ -53,20 +54,18 @@ import Foundation
 final class HandsFreeEngine: @unchecked Sendable {
     enum Phase: String, Sendable { case off, listening, hearing, sending }
 
-    /// A cue the client plays (or makes felt) its own way.
+    /// A cue the source's owner plays (or makes felt) its own way.
     enum Cue: String, Sendable {
         /// Hands-free is on and listening.
         case ready
-        /// A dictation began — the trigger word or words in the window were heard.
+        /// A dictation began — a consumer's word, or words while always listening, were heard.
         case dictationStart
-        /// The dictation's words are being sent.
-        case dictationEnd
-        /// Speech that needed the trigger word turned out not to start with it.
-        case notWakeWord
-        /// A client closed the conversation window: the trigger word is needed again.
-        case conversationClosed
-        /// "Let me turn this off" or "<trigger>, shutdown".
-        case shutdown
+        /// An utterance's words are transcribed, and the user is always listening:
+        /// the next words need no consumer's word. Also a command into it.
+        case alwaysListening
+        /// An utterance's words are transcribed, and the user is in split
+        /// attention: the next words need a consumer's word. Also a command into it.
+        case splitAttention
         /// A dictation failed.
         case error
 
@@ -74,29 +73,22 @@ final class HandsFreeEngine: @unchecked Sendable {
         var haptic: String? {
             switch self {
             case .dictationStart: return "tap"
-            case .dictationEnd: return "double"
-            case .conversationClosed: return "triple"
+            case .alwaysListening: return "double"
+            case .splitAttention: return "triple"
             default: return nil
             }
         }
     }
 
-    /// Everything the engine tells its clients. Each goes to one client
-    /// (`HandsFreeEngine.Outgoing.client`) or, for what concerns whoever is
-    /// listening on this source, to all of them.
+    /// Everything the engine tells its clients. Each goes to one consumer
+    /// (`HandsFreeEngine.Outgoing.client`) or, for what concerns the source,
+    /// to its owner (nil).
     enum Event: Equatable {
-        /// What hands-free is doing. `conversation`: attention is engaged
-        /// (`attention` says which of its three states). `closesAt` (wall-clock ms) is when the
-        /// conversation window closes if nobody speaks, as its client last
-        /// said; nil while it is held open or closed. `checking`: speech is
-        /// being checked. `pending`: speech that needs the trigger word is
-        /// undecided — the client's cue for a repeating "deciding" beep.
+        /// What hands-free is doing. `conversation`: always listening, to
+        /// `focus` (nil: split attention). `checking`: speech is being checked.
         /// `standingAside`: listening, but not to the microphone, and why.
-        /// `quiet`: nobody is speaking on the source — not the user, not our
-        /// voice — and nothing is being checked, dictated or stood aside for:
-        /// what a client times its conversation window by.
-        case state(phase: Phase, conversation: Bool, closesAt: Double?, checking: Bool, pending: Bool,
-                   standingAside: StandAside? = nil, quiet: Bool = true, attention: Attention = .lapsed)
+        case state(phase: Phase, conversation: Bool, checking: Bool, standingAside: StandAside? = nil,
+                   focus: String? = nil)
         /// The end-of-dictation gauge, as data points the client animates from.
         case gauge(Gauge)
         case cue(Cue)
@@ -106,17 +98,21 @@ final class HandsFreeEngine: @unchecked Sendable {
         /// model heard, for a client that shows it. `throughEcho`: heard while our
         /// own voice played (`SourceState.throughEcho`), so most likely that voice;
         /// `echo`: it matched what that voice just said. Sent whether or not the
-        /// `notWakeWord` cue is.
+        /// speech is ignored.
         case notTrigger(heard: String, throughEcho: Bool, echo: Bool)
-        /// The user cut the client's voice off: they began talking `msAgo`
+        /// The user cut the owner's voice off: they began talking `msAgo`
         /// milliseconds ago, which is as far as they heard it.
         case cutIn(msAgo: Int)
-        /// What was dictated, trigger word included. Empty when nothing was
-        /// caught. `interrupted`: it cut the client's voice off. `shutdown`:
-        /// it was a phrase that ends the conversation. `timing`: its words, when
-        /// the provider gives timings and no audio was lost from the middle of it.
-        case transcript(text: String, trigger: String?, interrupted: Bool, reason: String, shutdown: Bool,
-                        timing: TranscriptTiming? = nil)
+        /// What was dictated, its consumer's word included. Empty when nothing
+        /// was caught. `trigger`: the consumer's trigger word, when the words
+        /// were addressed to it with it (or an alias); nil when said without
+        /// one. `body`: the words after it — what the consumer acts on.
+        /// `interrupted`: it cut the consumer's voice off. `command`: a phrase
+        /// hands-free acted on itself, not words for the consumer.
+        /// `timing`: its words, when the provider gives timings and no audio
+        /// was lost from the middle of it.
+        case transcript(text: String, trigger: String?, body: String, interrupted: Bool, reason: String,
+                        command: HandsFreePhrases.Command? = nil, timing: TranscriptTiming? = nil)
     }
 
     /// A hands-free transcript's words: their times are ms from the dictation's
@@ -124,16 +120,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     struct TranscriptTiming: Equatable, Sendable {
         let startedAt: Double
         let words: [TranscribedWord]
-    }
-
-    /// The client's attention to the user, as it last said (`setAttention`).
-    enum Attention: String, Sendable {
-        /// The conversation window: any words start a dictation.
-        case engaged
-        /// The client let it go: the trigger word is needed, and speech without it gets the alarm.
-        case lapsed
-        /// The user ended it: the trigger word is needed, and speech without it gets nothing.
-        case dismissed
     }
 
     /// Why hands-free is not listening to its source while it says it is:
@@ -163,7 +149,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     }
 
     struct Outgoing: Equatable {
-        /// The client it is for; nil for every client listening on this source.
+        /// The consumer it is for; nil for the source's owner.
         let client: String?
         let event: Event
     }
@@ -200,6 +186,8 @@ final class HandsFreeEngine: @unchecked Sendable {
         var continuousTurn: () -> ContinuousTurn? = { nil }
         /// Whether what was heard through our own voice is that voice: words it just said (`RecentSpeech`).
         var isEcho: (_ heard: String) -> Bool = { _ in false }
+        /// A command here changed the user's attention (`focus`): for every other source to follow.
+        var focusChanged: (_ focus: String?) -> Void = { _ in }
     }
 
     struct Deaf {
@@ -232,12 +220,12 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// Frames without speech (about half a second) before a voice turned down
     /// for someone talking comes back up.
     static let unduckFrames = 16
-    /// Quiet (about half a second) that ends speech watched for "let me turn
-    /// this off", so the whole of it is checked.
-    static let shutdownEndFrames = 16
-    /// Speech watched for it that runs past this (about four seconds) is
+    /// Quiet (about half a second) that ends speech watched for a quiet
+    /// phrase said without a consumer's word, so the whole of it is checked.
+    static let quietEndFrames = 16
+    /// Speech watched for one that runs past this (about four seconds) is
     /// something longer, and let go.
-    static let shutdownMaxFrames = 125
+    static let quietMaxFrames = 125
     /// Listening this long with no audio at all is recorded: the client shows
     /// hands-free on, so nothing else would say it is deaf.
     static let deafAfterMs: Double = 5000
@@ -252,36 +240,29 @@ final class HandsFreeEngine: @unchecked Sendable {
     private var scorer: FrameScorer
     private let framer = Framer()
     private let listener: WakeListener
-    /// Clients listening on this source, and their trigger words.
-    private(set) var triggers: [String: String] = [:]
-    /// The client that turned it on, and whose the conversation window is when
-    /// no trigger word said otherwise.
-    private var owner: String
+    /// Consumers listening on this source, and their words: the trigger word first, then its aliases.
+    private(set) var consumers: [String: [String]] = [:]
+    /// The consumer that turned it on: whose source it is, whose voice plays on
+    /// it, and who is given its state and cues.
+    private(set) var owner: String
     var sourceState: () -> SourceState = { SourceState() }
 
     private(set) var phase: Phase = .off
     private var live = false
-    /// As the client last said; `lapsed` until one says otherwise.
-    private var attention: Attention = .lapsed
-    private var conversation: Bool { attention == .engaged }
-    /// The client whose window it is.
-    private var conversationClient: String?
-    /// When the window's client said it closes, for the state it is shown by.
-    private var closesAt: Double?
+    /// The consumer the user is always listening to; nil in split attention.
+    private(set) var focus: String?
+    /// Always listening, to a consumer listening here.
+    private var conversation: Bool { focus.map { consumers[$0] != nil } ?? false }
     private var checking = 0
-    /// Of those, checks of candidates the listener handed out — not "let me turn
-    /// this off" — which the pending beep waits on.
-    private var candidatesChecking = 0
     /// Why the listener stands aside, while it does.
     private var standingAside: StandAside?
     /// Listening through our own voice (`SourceState.throughEcho`), as of the last frame.
     private var throughEcho = false
-    /// Our voice playing on the source (the client's or Voice Operator's), as of the last frame.
-    private var voicePlaying = false
     private var ducked = false
     private var speechRun = 0
     private var quietRun = 0
-    private var shutdownWatch: (start: Int, frames: Int, quietFrames: Int)?
+    /// Speech without a consumer's word that may be a quiet phrase, watched until it ends.
+    private var quietWatch: (start: Int, frames: Int, quietFrames: Int)?
     /// The dictation under way.
     private var utterance: Utterance?
     /// A dictation that has ended and is being transcribed: at most one, as nothing starts while `sending`.
@@ -316,7 +297,8 @@ final class HandsFreeEngine: @unchecked Sendable {
 
     private final class Utterance {
         let client: String
-        let trigger: String?
+        /// It began with the consumer's word, rather than being said always listening without one.
+        let addressed: Bool
         let dictation: Dictation
         let endpointer: UtteranceEndpointer
         let interrupted: Bool
@@ -343,10 +325,10 @@ final class HandsFreeEngine: @unchecked Sendable {
         var miniEnding: (at: Int, p: Double, quietMs: Double)?
         /// Endings cancelled by speech, in this dictation.
         var miniCancels = 0
-        init(client: String, trigger: String?, dictation: Dictation, endpointer: UtteranceEndpointer,
+        init(client: String, addressed: Bool, dictation: Dictation, endpointer: UtteranceEndpointer,
              interrupted: Bool, samples: Int) {
             self.client = client
-            self.trigger = trigger
+            self.addressed = addressed
             self.dictation = dictation
             self.endpointer = endpointer
             self.interrupted = interrupted
@@ -362,12 +344,13 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
     }
 
-    init(owner: String, trigger: String, scorer: FrameScorer, tuning: HandsFreeTuning = .standard, deps: Deps) {
+    /// `words`: the owner's trigger word, then its aliases, lowercased.
+    init(owner: String, words: [String], scorer: FrameScorer, tuning: HandsFreeTuning = .standard, deps: Deps) {
         self.owner = owner
         self.tuning = tuning
         self.deps = deps
         self.scorer = scorer
-        triggers[owner] = trigger
+        consumers[owner] = words
         let record = deps.record
         listener = WakeListener(tuning: tuning) { sighting in
             record("speech", ["verdict": sighting.verdict.rawValue, "durationMs": sighting.durationMs,
@@ -384,53 +367,42 @@ final class HandsFreeEngine: @unchecked Sendable {
         deps.record("detector", ["name": scorer.name])
     }
 
-    /// Another client listens on this source too (the Mac's microphone is shared).
-    func addClient(_ client: String, trigger: String) { triggers[client] = trigger }
+    /// Another consumer listens on this source too: every registered one does.
+    func addClient(_ client: String, words: [String]) { consumers[client] = words }
 
-    /// A client stops listening here. Its dictation, if any, is cancelled.
+    /// A consumer stops listening here. Its dictation, if any, is cancelled.
+    /// The owner is never removed this way: its source ends with it.
     func removeClient(_ client: String) {
-        triggers[client] = nil
+        guard client != owner else { return }
+        consumers[client] = nil
         if utterance?.client == client { end(.lost) }
-        if conversationClient == client { closeConversation(why: "client") }
-        if owner == client, let next = triggers.keys.sorted().first { owner = next }
+        if focus == client { setFocus(nil, why: "\(client) left") }
     }
 
-    var clients: [String] { Array(triggers.keys) }
+    var clients: [String] { Array(consumers.keys) }
 
-    /// The client says where its attention is (`Attention`). Only a client
-    /// does this; the engine never does it by itself. `closesAt` (wall ms),
-    /// while `engaged`: when the client means to let it lapse if nobody
-    /// speaks, passed on in the state for clients to draw; nil while it holds
-    /// it.
-    ///
-    /// Leaving `engaged` plays `conversationClosed`. Another client's
-    /// engagement is left alone: only the client it belongs to ends it.
-    func setAttention(_ next: Attention, closesAt: Double? = nil, by client: String) {
-        guard triggers[client] != nil else { return }
-        if next == .engaged {
-            openConversation(for: client)
-            self.closesAt = closesAt
-            publishState()
-            return
-        }
-        if conversation {
-            guard conversationClient == client else {
-                deps.log("\(client) closed a window that is \(conversationClient ?? "nobody")'s: left open")
-                return
-            }
-            closeConversation(why: "client", to: next)
-            return
-        }
-        guard next != attention else { return }
-        deps.log("\(client): attention \(next.rawValue) — speech without the trigger word gets \(next == .lapsed ? "the alarm" : "nothing")")
-        deps.record("attention", ["state": next.rawValue, "client": client])
-        attention = next
+    /// The user's attention, as a consumer or another source says it is now:
+    /// always listening to `next`, or split attention (nil). No cue: what a
+    /// command changes is cued where it was said.
+    func setFocus(_ next: String?, why: String) {
+        guard next != focus else { return }
+        focus = next
+        listener.setConversation(conversation)
+        deps.log(next.map { "always listening to \($0) (\(why))" } ?? "split attention (\(why)): a consumer's word from here")
+        deps.record("attention", ["focus": next.map { $0 as Any } ?? NSNull(), "why": why])
         publishState()
     }
 
-    /// The source is delivering audio. Turning it on opens the conversation
-    /// window, so the first words need no trigger word; `reopened` (a stalled
-    /// source back) leaves the window as it was.
+    /// A change made here — a command, or the source coming on — for every other source to follow.
+    private func changeFocus(_ next: String?, why: String) {
+        let was = focus
+        setFocus(next, why: why)
+        if focus != was { deps.focusChanged(focus) }
+    }
+
+    /// The source is delivering audio. Turning it on starts it always
+    /// listening to its owner, so the first words need no trigger word;
+    /// `reopened` (a stalled source back) leaves attention as it was.
     func sourceStarted(reopened: Bool = false) {
         guard !live, stopping == nil else { return }
         live = true
@@ -440,9 +412,12 @@ final class HandsFreeEngine: @unchecked Sendable {
         scorer.reset()
         listener.resume()
         if phase == .off { setPhase(.listening) }
-        deps.log("listening for \(triggers.values.sorted().map { "\"\($0)\"" }.joined(separator: ", "))")
+        deps.log("listening for \(consumers.values.flatMap { $0 }.sorted().map { "\"\($0)\"" }.joined(separator: ", "))")
         deps.record("source", ["listening": true])
-        if !reopened { emit(owner, .cue(.ready)) }
+        if !reopened {
+            changeFocus(owner, why: "hands-free on")
+            emit(nil, .cue(.ready))
+        }
         let heardBefore = heardSamples
         deafTimer?.cancel()
         deafTimer = deps.after(Self.deafAfterMs) { [weak self] in
@@ -454,16 +429,14 @@ final class HandsFreeEngine: @unchecked Sendable {
     }
 
     /// The source stopped delivering: turned off (`final`), or stalled. A
-    /// dictation under way is lost. A stalled source leaves the window as it
-    /// is, for its client to close if the stall outlasts it.
+    /// dictation under way is lost. Attention is the user's, and stays as it is.
     func sourceStopped(final: Bool) {
         guard live || final else { return }
         live = false
         if final { stopping?.timer.cancel(); stopping = nil }
         deafTimer?.cancel()
         if utterance != nil { end(.lost) }
-        shutdownWatch = nil
-        if final { closeConversation(why: "source") }
+        quietWatch = nil
         if phase == .listening { setPhase(.off) }
         deps.record("source", ["listening": false])
         publishState()
@@ -482,7 +455,7 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         live = false
         deafTimer?.cancel()
-        shutdownWatch = nil
+        quietWatch = nil
         if utterance != nil { end(.stopped) }
         guard let pending = transcribing else {
             sourceStopped(final: true)
@@ -520,7 +493,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     func gap() {
         framer.reset()
         listener.resume()
-        shutdownWatch = nil
+        quietWatch = nil
         utterance?.lostAudio = true
     }
 
@@ -582,7 +555,6 @@ final class HandsFreeEngine: @unchecked Sendable {
         (utterance ?? transcribing)?.heard(frame.pcm.count, at: deps.now())
         let state = sourceState()
         throughEcho = state.throughEcho
-        voicePlaying = state.clientSpeaking || state.voiceOperatorSpeaking
         trackPlayback(frame, speaking: state.clientSpeaking, echoing: state.throughEcho)
         if phase == .hearing, let utterance {
             utterance.dictation.append(frame.pcm)
@@ -616,7 +588,7 @@ final class HandsFreeEngine: @unchecked Sendable {
             // Deaf to the trigger word until this ends.
             if standingAside == nil { deps.record("stood-aside", ["why": deaf.why]) }
             standingAside = deaf.cause
-            shutdownWatch = nil
+            quietWatch = nil
             return
         }
         if standingAside != nil {
@@ -625,7 +597,7 @@ final class HandsFreeEngine: @unchecked Sendable {
             listener.resume()
         }
         for candidate in listener.push([frame]) {
-            // In the conversation window any words will do; otherwise they must start with a trigger word.
+            // Always listening any words will do; otherwise they must start with a consumer's word.
             // Through our own voice too: any words interrupt, and what leaks through is told from the user
             // by `deps.isEcho` (its words are a run of what was just said), not by needing the trigger word.
             let window = conversation
@@ -634,19 +606,16 @@ final class HandsFreeEngine: @unchecked Sendable {
                      + (window ? "for words" : "for a trigger word"))
             let overVoice = state.clientSpeaking || state.voiceOperatorSpeaking
             checking += 1
-            candidatesChecking += 1
             deps.check(candidate.clip) { [weak self] answer in
                 self?.checked(candidate, window: window, overVoice: overVoice, throughEcho: throughEcho, answer: answer)
             }
         }
-        watchForShutdown()
+        watchForQuiet()
     }
 
     private func checked(_ candidate: WakeCandidate, window: Bool, overVoice: Bool, throughEcho: Bool = false,
                          answer: CheckAnswer) {
         checking -= 1
-        candidatesChecking -= 1
-        // Decided: the pending beep stops now, before a dictation's chirp or the sad tune.
         publishState()
         let heard: String
         switch answer {
@@ -655,10 +624,9 @@ final class HandsFreeEngine: @unchecked Sendable {
             deps.log("cannot check the trigger word: \(error)")
             heard = ""
         }
-        let verdict = HandsFreePhrases.judge(heard, triggers: Array(triggers.values))
-        let client: String? = window
-            ? (verdict.trigger.flatMap(clientFor) ?? conversationClient ?? owner)
-            : verdict.trigger.flatMap(clientFor)
+        let verdict = HandsFreePhrases.judge(heard, consumers: consumers)
+        // Always listening, words for another consumer go to it; the rest to the focus.
+        let client: String? = window ? (verdict.addressee ?? focus ?? owner) : verdict.addressee
         var match = window ? verdict.words : client != nil
         var echoRejected = false
         if match, throughEcho, deps.isEcho(heard) {
@@ -668,23 +636,23 @@ final class HandsFreeEngine: @unchecked Sendable {
             match = false
         }
         deps.log(match
-            ? (window ? "words, in the conversation window: dictating from its start"
-                      : "it starts with \"\(verdict.trigger ?? "")\": dictating from its start")
-            : (window ? "not words (a cough, filler, nothing)" : "not a trigger word"))
+            ? (window ? "words, always listening: dictating from its start"
+                      : "it is for \(verdict.addressee ?? ""): dictating from its start")
+            : (window ? "not words (a cough, filler, nothing)" : "not a consumer's word"))
         var checkDetail: [String: Any] = ["match": match, "mode": window ? "speech" : "wake-word",
-                                          "wakeWord": verdict.trigger != nil, "noSpeechBeforeMs": candidate.noSpeechBeforeMs,
+                                          "wakeWord": verdict.addressee != nil, "noSpeechBeforeMs": candidate.noSpeechBeforeMs,
                                           "spokeMs": candidate.spokeMs, "overVoice": overVoice]
         if throughEcho { checkDetail["throughEcho"] = true }
         deps.record("check", checkDetail)
         if !match, !window, phase == .listening, live {
             emit(nil, .notTrigger(heard: heard, throughEcho: throughEcho, echo: echoRejected))
         }
-        // Through our own voice, nothing that was not for the client gets a cue: it was most likely that voice.
+        // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
         if !match, !window, phase == .listening, live, !throughEcho {
-            if verdict.shutdown != nil {
-                // Perhaps "let me turn this off", which needs no trigger word: wait for it to end, then check the whole of it.
-                deps.log("it may be \"let me turn this off\": checking the whole of it once it ends")
-                shutdownWatch = (start: candidate.start, frames: 0, quietFrames: 0)
+            if verdict.quiet != nil {
+                // Perhaps a quiet phrase, which needs no consumer's word: wait for it to end, then check the whole of it.
+                deps.log("it may be a quiet phrase: checking the whole of it once it ends")
+                quietWatch = (start: candidate.start, frames: 0, quietFrames: 0)
             } else {
                 notAddressed()
             }
@@ -694,7 +662,7 @@ final class HandsFreeEngine: @unchecked Sendable {
             publishState()
             return
         }
-        // Said over the client's voice: cut it off, dated to when they began.
+        // Said over the owner's voice — the voice on this source: cut it off, dated to when they began.
         let state = sourceState()
         let interrupting = state.clientSpeaking || state.voiceOperatorSpeaking
         if interrupting {
@@ -707,30 +675,24 @@ final class HandsFreeEngine: @unchecked Sendable {
             if let e = echo { detail["intoReplyMs"] = max(0, Int(Double(e.frames) * HandsFreeAudio.frameMs) - msAgo) }
             echo?.cutIns += 1
             deps.record("interrupt", detail)
-            emit(client, .cutIn(msAgo: msAgo))
+            emit(nil, .cutIn(msAgo: msAgo))
         }
-        respond(candidate, client: client, trigger: verdict.trigger, interrupted: interrupting,
-                wakeWordStart: verdict.trigger != nil)
-    }
-
-    private func clientFor(trigger: String) -> String? {
-        triggers.first { $0.value == trigger }?.key
+        // Only the owner's voice plays here, so only words for it interrupted it.
+        respond(candidate, client: client, addressed: verdict.addressee != nil, interrupted: interrupting && client == owner)
     }
 
     // MARK: - Dictation
 
-    private func respond(_ candidate: WakeCandidate, client: String, trigger: String?, interrupted: Bool,
-                         wakeWordStart: Bool) {
+    private func respond(_ candidate: WakeCandidate, client: String, addressed: Bool, interrupted: Bool) {
         setPhase(.hearing)
-        shutdownWatch = nil
-        // The window is the client's to open, on what it makes of the words.
-        emit(client, .cue(.dictationStart))
+        quietWatch = nil
+        emit(nil, .cue(.dictationStart))
         let backlog = listener.audioSince(candidate.start)
         let backlogMs = HandsFreeAudio.ms(samples: backlog.count)
         let dictation = deps.beginDictation(client, backlog)
         let endpointer = UtteranceEndpointer(tuning: tuning, alreadyMs: backlogMs,
-                                             alreadySpokeMs: Double(candidate.spokeMs), wakeWordStart: wakeWordStart)
-        let utterance = Utterance(client: client, trigger: trigger, dictation: dictation, endpointer: endpointer,
+                                             alreadySpokeMs: Double(candidate.spokeMs), wakeWordStart: addressed)
+        let utterance = Utterance(client: client, addressed: addressed, dictation: dictation, endpointer: endpointer,
                                   interrupted: interrupted, samples: backlog.count)
         utterance.startedAt = deps.now() - backlogMs
         recordStart(utterance)
@@ -758,7 +720,6 @@ final class HandsFreeEngine: @unchecked Sendable {
         utterance.backstop?.cancel()
         closePause(utterance, outcome: reason.rawValue)
         self.utterance = nil
-        emit(utterance.client, .cue(.dictationEnd))
         // When the speech itself ended: the quiet that ended it is not part of it.
         let speechEndedAt = deps.now() - utterance.endpointer.quietMs
         deps.record("ended", ["reason": reason.rawValue, "client": utterance.client,
@@ -780,26 +741,54 @@ final class HandsFreeEngine: @unchecked Sendable {
             self.transcribing = nil
             switch result {
             case .success(let transcript):
-                let text = transcript.text
-                let trigger = utterance.trigger ?? self.triggers[utterance.client]
-                let shutdown = HandsFreePhrases.isShutdown(text, trigger: trigger)
-                self.deps.log("\(text.count) chars to \(utterance.client) (ended on \(reason.rawValue)"
-                              + (utterance.interrupted ? ", having cut it off)" : ")"))
-                let timing = utterance.lostAudio ? nil : transcript.words.map {
-                    TranscriptTiming(startedAt: utterance.startedAt, words: $0)
-                }
-                self.emit(utterance.client, .transcript(text: text, trigger: utterance.trigger,
-                                                        interrupted: utterance.interrupted,
-                                                        reason: reason.rawValue, shutdown: shutdown, timing: timing))
-                if shutdown { self.sentAway(client: utterance.client, how: "dictated") }
+                self.transcribed(utterance, transcript, reason: reason.rawValue)
             case .failure(let error):
                 self.deps.log("dictation failed: \(error)")
-                self.emit(utterance.client, .cue(.error))
+                self.emit(nil, .cue(.error))
                 if utterance.interrupted { self.carryOn(utterance) }
             }
             self.finishedDictation()
             self.stopped()
         }
+    }
+
+    /// An utterance's words: a command acted on here, then to its consumer —
+    /// a quiet phrase said without a consumer's word to every consumer — then
+    /// the cue for the mode the user is now in.
+    private func transcribed(_ utterance: Utterance, _ transcript: Transcript, reason: String) {
+        let text = transcript.text
+        let words = consumers[utterance.client] ?? []
+        let body = HandsFreePhrases.body(text, words: words)
+        // Said to the consumer with its word: whether Apple's model heard it first, or the transcript has it.
+        let addressed = utterance.addressed || body != text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let command = HandsFreePhrases.command(text, words: words)
+        deps.log("\(text.count) chars to \(utterance.client) (ended on \(reason)"
+                 + (utterance.interrupted ? ", having cut it off" : "") + (command.map { ", \($0.rawValue)" } ?? "") + ")")
+        let timing = utterance.lostAudio ? nil : transcript.words.map {
+            TranscriptTiming(startedAt: utterance.startedAt, words: $0)
+        }
+        let trigger = addressed ? words.first : nil
+        switch command {
+        case .alwaysListening: changeFocus(utterance.client, why: "\"always listening\"")
+        case .stopListening: changeFocus(nil, why: "\"stop listening\"")
+        case .quiet: changeFocus(nil, why: "a quiet phrase")
+        case nil: break
+        }
+        emit(utterance.client, .transcript(text: text, trigger: trigger, body: body, interrupted: utterance.interrupted,
+                                           reason: reason, command: command, timing: timing))
+        if command == .quiet, !addressed {
+            for other in consumers.keys.sorted() where other != utterance.client {
+                emit(other, .transcript(text: text, trigger: nil, body: body, interrupted: false, reason: reason, command: .quiet))
+            }
+        }
+        deps.record("transcribed", ["client": utterance.client, "addressed": addressed,
+                                    "command": command.map { $0.rawValue as Any } ?? NSNull()])
+        cueMode()
+    }
+
+    /// The cue for the mode the user is in: whether the next words need a consumer's word.
+    private func cueMode() {
+        emit(nil, .cue(conversation ? .alwaysListening : .splitAttention))
     }
 
     private func finishedDictation() {
@@ -815,8 +804,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     private func carryOn(_ utterance: Utterance) {
         deps.log("cut the client's voice off, then caught nothing: it carries on")
         deps.record("empty-interruption", [:])
-        emit(utterance.client, .transcript(text: "", trigger: utterance.trigger, interrupted: true,
-                                           reason: "lost", shutdown: false))
+        emit(utterance.client, .transcript(text: "", trigger: nil, body: "", interrupted: true, reason: "lost"))
     }
 
     /// Feed turn-1-mini the dictation's audio; keep its latest answer, and its
@@ -918,87 +906,53 @@ final class HandsFreeEngine: @unchecked Sendable {
         deps.record("pause", detail)
     }
 
-    // MARK: - The conversation window
+    // MARK: - Words for nobody
 
-    private func openConversation(for client: String) {
-        closesAt = nil
-        conversationClient = client
-        guard !conversation else { return }
-        attention = .engaged
-        listener.setConversation(true)
-        deps.log("conversation window open: no need for the trigger word until both sides have been quiet a while")
-        deps.record("conversation", ["open": true])
-    }
-
-    /// `client`: its client ended it, to `next`, with the cue. `shutdown`: a
-    /// shutdown phrase, with its own. The source going (`source`) or the
-    /// client leaving end it without one.
-    private func closeConversation(why: String, to next: Attention = .lapsed) {
-        guard conversation else { return }
-        let client = conversationClient
-        attention = next
-        conversationClient = nil
-        listener.setConversation(false)
-        closesAt = nil
-        deps.log("conversation window closed (\(why)): the trigger word again from here")
-        deps.record("conversation", ["open": false, "why": why, "to": next.rawValue])
-        if why == "shutdown" { emit(client, .cue(.shutdown)) }
-        else if why == "client" { emit(client, .cue(.conversationClosed)) }
-        publishState()
-    }
-
-    /// Speech that needed the trigger word did not start with it: the alarm,
-    /// while attention has `lapsed`. Every one played goes to the clients, as
-    /// any cue does, for them to count.
+    /// Speech in split attention that did not begin with a consumer's word:
+    /// ignored, silently — the user is talking to someone else.
     private func notAddressed() {
-        let cued = attention == .lapsed
-        deps.record("not-wake-word", ["cued": cued])
-        if cued { emit(nil, .cue(.notWakeWord)) }
+        deps.record("not-addressed", [:])
     }
 
-    // MARK: - "Let me turn this off"
+    // MARK: - Quiet phrases said without a consumer's word
 
-    /// A shutdown phrase heard: the conversation window closes (with the cue),
-    /// or the cue alone if it was shut. `how`: `dictated` after the trigger
-    /// word or in the window; `heard` without either.
-    private func sentAway(client: String, how: String) {
-        deps.log("conversation ended by voice (\(how))")
-        deps.record("shutdown", ["how": how])
-        if conversation { closeConversation(why: "shutdown") } else { emit(client, .cue(.shutdown)) }
-    }
-
-    /// Each frame while listening, for speech being watched for "let me turn
-    /// this off": once it has been quiet for `shutdownEndFrames`, the whole of
-    /// it is checked, and if it was the phrase and nothing else, the
-    /// conversation ends. Speech that runs on is something longer, and let go.
-    private func watchForShutdown() {
-        guard var watch = shutdownWatch else { return }
+    /// Each frame while listening, for speech being watched for a quiet phrase
+    /// said without a consumer's word: once it has been quiet for
+    /// `quietEndFrames`, the whole of it is checked, and if it was the phrase
+    /// and nothing else, every consumer is told to go quiet and attention goes
+    /// to split. Speech that runs on is something longer, and let go.
+    private func watchForQuiet() {
+        guard var watch = quietWatch else { return }
         watch.frames += 1
         watch.quietFrames = listener.speaking ? 0 : watch.quietFrames + 1
-        if watch.frames > Self.shutdownMaxFrames {
-            shutdownWatch = nil
-            deps.record("shutdown-check", ["verdict": "too-long"])
+        if watch.frames > Self.quietMaxFrames {
+            quietWatch = nil
+            deps.record("quiet-check", ["verdict": "too-long"])
             notAddressed()
             return
         }
-        guard watch.quietFrames >= Self.shutdownEndFrames else { shutdownWatch = watch; return }
-        shutdownWatch = nil
+        guard watch.quietFrames >= Self.quietEndFrames else { quietWatch = watch; return }
+        quietWatch = nil
         let clip = listener.audioSince(watch.start)
         checking += 1
         deps.check(clip) { [weak self] answer in
             guard let self else { return }
             self.checking -= 1
-            var whole = false
-            if case .heard(let heard) = answer { whole = HandsFreePhrases.wakeFreeShutdown(heard) == .whole }
-            self.deps.record("shutdown-check", ["verdict": whole ? "whole" : "not-it",
-                                                "ms": Int(HandsFreeAudio.ms(samples: clip.count))])
+            var heard = ""
+            if case .heard(let words) = answer { heard = words }
+            let whole = HandsFreePhrases.wakeFreeQuiet(heard) == .whole
+            self.deps.record("quiet-check", ["verdict": whole ? "whole" : "not-it",
+                                             "ms": Int(HandsFreeAudio.ms(samples: clip.count))])
             if whole, self.phase == .listening, self.live {
-                let client = self.conversationClient ?? self.owner
-                self.emit(client, .transcript(text: HandsFreePhrases.letMeTurnThisOff.joined(separator: " "),
-                                              trigger: nil, interrupted: false, reason: "heard", shutdown: true))
-                self.sentAway(client: client, how: "heard")
+                self.deps.log("\"\(heard)\" without a consumer's word: every consumer goes quiet")
+                self.changeFocus(nil, why: "a quiet phrase")
+                for client in self.consumers.keys.sorted() {
+                    self.emit(client, .transcript(text: heard, trigger: nil, body: heard, interrupted: false,
+                                                  reason: "heard", command: .quiet))
+                }
+                self.cueMode()
             } else {
-                self.deps.log("not \"let me turn this off\" after all")
+                self.deps.log("not a quiet phrase after all")
                 if self.phase == .listening, self.live { self.notAddressed() }
                 self.unduckIfDone()
             }
@@ -1107,14 +1061,14 @@ final class HandsFreeEngine: @unchecked Sendable {
         guard ducked != on else { return }
         ducked = on
         if on { echo?.ducks += 1 }
-        emit(conversationClient ?? owner, .duck(on))
+        emit(nil, .duck(on))
         deps.record("duck", ["on": on])
     }
 
     /// Back up once they have been quiet a while — unless what they said is
     /// still being decided.
     private func unduckIfDone() {
-        if ducked, quietRun >= Self.unduckFrames, checking == 0, shutdownWatch == nil { setDuck(false) }
+        if ducked, quietRun >= Self.unduckFrames, checking == 0, quietWatch == nil { setDuck(false) }
     }
 
     // MARK: - Telling the clients
@@ -1128,15 +1082,9 @@ final class HandsFreeEngine: @unchecked Sendable {
 
     /// The state, sent only when it changed.
     private func publishState() {
-        // Only where speech without the trigger word gets the alarm: dismissed, the user is talking to others.
-        let pending = phase == .listening && live && standingAside == nil && attention == .lapsed && !throughEcho
-            && (listener.undecided || candidatesChecking > 0)
         let aside = phase == .listening && live ? standingAside : nil
-        let quiet = phase != .hearing && phase != .sending && checking == 0 && aside == nil
-            && !(live && (listener.speaking || voicePlaying))
-        let state = Event.state(phase: phase, conversation: conversation, closesAt: closesAt,
-                                checking: checking > 0, pending: pending, standingAside: aside, quiet: quiet,
-                                attention: attention)
+        let state = Event.state(phase: phase, conversation: conversation, checking: checking > 0, standingAside: aside,
+                                focus: focus)
         guard state != lastState else { return }
         lastState = state
         emit(nil, state)
@@ -1168,7 +1116,7 @@ final class HandsFreeEngine: @unchecked Sendable {
         let event = Event.gauge(gauge)
         guard event != lastGauge else { return }
         lastGauge = event
-        emit(utterance?.client ?? ended?.client ?? owner, event)
+        emit(nil, event)
     }
 
     private func emit(_ client: String?, _ event: Event) {

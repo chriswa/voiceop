@@ -2,9 +2,11 @@ import Foundation
 
 /// `--hands-free-test [text]`: a hands-free client end to end, against the
 /// running app. It registers the trigger word "computer", streams `say`-made
-/// speech as a phone would — a moment's silence, then "Computer, <text>",
-/// never engaging attention, so the trigger word is needed — and prints every
-/// message Voice Operator sends back, until the transcript arrives.
+/// speech as a phone would — a moment's silence, then "Computer, <text>" —
+/// and prints every message Voice Operator sends back, until the transcript
+/// arrives. Its stream starts always listening to it, as any source does, and
+/// attention is the user's across every source: run it while nobody is using
+/// hands-free.
 ///
 /// Everything a phone's session exercises runs for real: the socket protocol,
 /// Silero, the trigger-word check on Apple's model, the user's transcription

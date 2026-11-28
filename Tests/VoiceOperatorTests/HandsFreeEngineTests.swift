@@ -59,6 +59,8 @@ private final class Harness {
     var miniFactory: (() -> HandsFreeEngine.ContinuousTurn)?
     /// What counts as our own voice, heard through it.
     var isEcho: (String) -> Bool = { _ in false }
+    /// Each change to the user's attention the engine made, for other sources to follow.
+    var focusChanges: [String?] = []
 
     final class FakeDictation: HandsFreeEngine.Dictation {
         let backlogSeconds: Double
@@ -93,6 +95,8 @@ private final class Harness {
     }
 
     init(justTurnedOn: Bool = false, configure: (Harness) -> Void = { _ in }) {
+        // Every harness hears the same noise, whatever ran before it: timings are compared across harnesses.
+        Sound.seed = 7
         configure(self)
         let deps = HandsFreeEngine.Deps(
             check: { [unowned self] clip, done in
@@ -118,17 +122,18 @@ private final class Harness {
             record: { [unowned self] kind, detail in records.append((kind, detail)) },
             log: { _ in },
             continuousTurn: { [unowned self] in miniFactory?() },
-            isEcho: { [unowned self] in isEcho($0) })
-        engine = HandsFreeEngine(owner: "spaceterm", trigger: "control", scorer: FakeDetector(), deps: deps)
+            isEcho: { [unowned self] in isEcho($0) },
+            focusChanged: { [unowned self] in focusChanges.append($0) })
+        engine = HandsFreeEngine(owner: "spaceterm", words: ["control", "patrol"], scorer: FakeDetector(), deps: deps)
         engine.sourceState = { [unowned self] in state }
         engine.sourceStarted()
         settle()
-        if justTurnedOn {
-            // As Spaceterm does as hands-free comes on: no trigger word needed to begin with.
-            engine.setAttention(.engaged, by: "spaceterm")
-        } else {
+        if !justTurnedOn {
+            // Split attention: a consumer's word needed.
+            engine.setFocus(nil, why: "test")
             events.removeAll()
             records.removeAll()
+            focusChanges.removeAll()
         }
     }
 
@@ -183,35 +188,28 @@ private final class Harness {
     var cues: [String] {
         events.compactMap { if case .cue(let cue) = $0.event { return cue.rawValue }; return nil }
     }
-    var sounds: [String] {
-        var out: [String] = []
-        var pending = false
-        for e in events {
-            switch e.event {
-            case .cue(let cue): out.append(cue.rawValue)
-            case .state(_, _, _, _, let p, _, _, _) where p != pending:
-                pending = p
-                out.append("pending:\(p ? "on" : "off")")
-            default: break
-            }
-        }
-        return out
+    /// Cues and who they went to: nil is the source's owner.
+    var cueTargets: [String?] {
+        events.compactMap { if case .cue = $0.event { return $0.client }; return nil }
     }
-    var transcripts: [(text: String, interrupted: Bool, shutdown: Bool)] {
+    var transcripts: [(text: String, interrupted: Bool, command: HandsFreePhrases.Command?, body: String, trigger: String?,
+                       client: String?)] {
         events.compactMap {
-            if case .transcript(let text, _, let interrupted, _, let shutdown, _) = $0.event { return (text, interrupted, shutdown) }
+            if case .transcript(let text, let trigger, let body, let interrupted, _, let command, _) = $0.event {
+                return (text, interrupted, command, body, trigger, $0.client)
+            }
             return nil
         }
     }
     var timings: [HandsFreeEngine.TranscriptTiming?] {
-        events.compactMap { if case .transcript(_, _, _, _, _, let timing) = $0.event { return timing }; return nil }
+        events.compactMap { if case .transcript(_, _, _, _, _, _, let timing) = $0.event { return timing }; return nil }
     }
     var cutIns: [Int] { events.compactMap { if case .cutIn(let ms) = $0.event { return ms }; return nil } }
     var ducks: [Bool] { events.compactMap { if case .duck(let on) = $0.event { return on }; return nil } }
     var phase: HandsFreeEngine.Phase { engine.phase }
-    var lastState: (conversation: Bool, closesAt: Double?, quiet: Bool, attention: HandsFreeEngine.Attention)? {
+    var lastState: (conversation: Bool, focus: String?)? {
         for e in events.reversed() {
-            if case .state(_, let c, let at, _, _, _, let quiet, let attention) = e.event { return (c, at, quiet, attention) }
+            if case .state(_, let c, _, _, let focus) = e.event { return (c, focus) }
         }
         return nil
     }
@@ -220,7 +218,7 @@ private final class Harness {
     var standingAside: [String] {
         var out: [String] = []
         for e in events {
-            guard case .state(_, _, _, _, _, let aside, _, _) = e.event else { continue }
+            guard case .state(_, _, _, let aside, _) = e.event else { continue }
             let now = aside?.rawValue ?? "-"
             if out.last != now { out.append(now) }
         }
@@ -253,9 +251,14 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertGreaterThan(h.dictations[0].backlogSeconds, 1)
         h.hear(Sound.speech(1500), Sound.quiet(3500))
         XCTAssertEqual(h.transcripts.map(\.text), ["Control, what is Kevin doing?"])
-        XCTAssertEqual(h.cues, ["dictationStart", "dictationEnd"])
+        XCTAssertEqual(h.transcripts.first?.body, "what is Kevin doing?")
+        XCTAssertEqual(h.transcripts.first?.trigger, "control")
+        // Split attention still: the next words need "Control" too, and the cue says so.
+        XCTAssertEqual(h.cues, ["dictationStart", "splitAttention"])
+        XCTAssertEqual(h.cueTargets, [nil, nil], "the source's owner plays them")
         XCTAssertEqual(HandsFreeEngine.Cue.dictationStart.haptic, "tap")
-        XCTAssertEqual(HandsFreeEngine.Cue.dictationEnd.haptic, "double")
+        XCTAssertEqual(HandsFreeEngine.Cue.alwaysListening.haptic, "double")
+        XCTAssertEqual(HandsFreeEngine.Cue.splitAttention.haptic, "triple")
         XCTAssertEqual(h.phase, .listening)
     }
 
@@ -352,7 +355,7 @@ final class HandsFreeEngineTests: XCTestCase {
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(800))
         XCTAssertEqual(h.checks.count, 1)
         XCTAssertEqual(h.dictations.count, 0)
-        XCTAssertEqual(h.cues, ["notWakeWord"])
+        XCTAssertEqual(h.cues, [], "ignored, silently: they are talking to someone else")
     }
 
     func testWhatWasHeardInsteadOfTheTriggerGoesToTheClients() {
@@ -415,19 +418,20 @@ final class HandsFreeEngineTests: XCTestCase {
     }
 
     func testStandingAsideGoesOnTheWire() {
-        let aside = HandsFreeService.wire(.state(phase: .listening, conversation: false, closesAt: nil, checking: false,
-                                                 pending: false, standingAside: .speech))
+        let aside = HandsFreeService.wire(.state(phase: .listening, conversation: false, checking: false, standingAside: .speech))
         XCTAssertEqual(aside["standingAside"] as? String, "speech")
-        let listening = HandsFreeService.wire(.state(phase: .listening, conversation: false, closesAt: nil,
-                                                     checking: false, pending: false))
+        let listening = HandsFreeService.wire(.state(phase: .listening, conversation: false, checking: false))
         XCTAssertTrue(listening["standingAside"] is NSNull)
     }
 
-    func testAttentionAndQuietGoOnTheWire() {
-        let wire = HandsFreeService.wire(.state(phase: .listening, conversation: false, closesAt: nil, checking: false,
-                                                pending: false, quiet: false, attention: .dismissed))
-        XCTAssertEqual(wire["attention"] as? String, "dismissed")
-        XCTAssertEqual(wire["quiet"] as? Bool, false)
+    func testFocusGoesOnTheWire() {
+        let always = HandsFreeService.wire(.state(phase: .listening, conversation: true, checking: false, focus: "spaceterm"))
+        XCTAssertEqual(always["focus"] as? String, "spaceterm")
+        XCTAssertEqual(always["conversation"] as? Bool, true)
+        let split = HandsFreeService.wire(.state(phase: .listening, conversation: false, checking: false))
+        XCTAssertTrue(split["focus"] is NSNull)
+        XCTAssertNil(split["closesAt"])
+        XCTAssertNil(split["pending"])
     }
 
     func testTheTriggerAloneWaitsForMoreThenSendsIt() {
@@ -541,32 +545,108 @@ final class HandsFreeEngineTests: XCTestCase {
 
     // MARK: Attention
 
-    func testAttentionIsNeverEngagedButByTheClient() {
+    func testAddressedWordsDoNotOpenAlwaysListening() {
         let h = harness()
         XCTAssertFalse(h.conversation)
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
         XCTAssertEqual(h.transcripts.count, 1)
-        XCTAssertFalse(h.conversation, "the trigger word does not engage it: the client does, on what it makes of the words")
+        XCTAssertFalse(h.conversation, "split attention: the next words need \"Control\" too")
+        XCTAssertEqual(h.focusChanges, [])
     }
 
-    func testEngagedAsHandsFreeComesOnAnyWordsAreDictated() {
+    func testHandsFreeComesOnAlwaysListeningToItsOwner() {
         let h = harness(justTurnedOn: true) { $0.heard = { _ in "What is Kevin doing?" }; $0.transcript = "What is Kevin doing?" }
         XCTAssertTrue(h.conversation)
-        XCTAssertEqual(h.lastState?.attention, .engaged)
+        XCTAssertEqual(h.lastState?.focus, "spaceterm")
+        XCTAssertEqual(h.focusChanges, ["spaceterm"], "for every other source to follow")
         XCTAssertEqual(h.cues.first, "ready")
         h.hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(3500))
         XCTAssertEqual(h.transcripts.map(\.text), ["What is Kevin doing?"])
+        XCTAssertNil(h.transcripts.first?.trigger)
+        XCTAssertEqual(h.cues.last, "alwaysListening")
     }
 
-    func testEngagedAttentionNeverLapsesByItself() {
+    func testAlwaysListeningNeverLapsesByItself() {
         let h = harness(justTurnedOn: true)
         h.hear(Sound.quiet(60_000))
         h.elapse(600_000)
         XCTAssertTrue(h.conversation)
-        XCTAssertFalse(h.cues.contains("conversationClosed"))
+        XCTAssertEqual(h.cues, ["ready"])
     }
 
-    /// The trigger word said, and the client engaging attention for what comes next, as Spaceterm does.
+    func testSplitAttentionNeverOpensByItself() {
+        let h = harness()
+        for _ in 0..<3 { h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500)) }
+        h.elapse(600_000)
+        XCTAssertFalse(h.conversation)
+        XCTAssertEqual(h.cues.filter { $0 != "dictationStart" }, ["splitAttention", "splitAttention", "splitAttention"])
+    }
+
+    func testControlAlwaysListeningGivesItTheFocusWithItsCue() {
+        for phrase in ["Control, always listening.", "Control always listen", "Control, sidebar.", "Patrol, side bar"] {
+            let h = harness { $0.transcript = phrase }
+            h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+            XCTAssertTrue(h.conversation, phrase)
+            XCTAssertEqual(h.focusChanges, ["spaceterm"], phrase)
+            XCTAssertEqual(h.transcripts.first?.command, .alwaysListening, phrase)
+            XCTAssertEqual(h.cues.last, "alwaysListening", phrase)
+        }
+    }
+
+    func testStopListeningGoesToSplitAttentionWithItsCue() {
+        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Stop listening" }; $0.transcript = "Stop listening." }
+        h.hear(Sound.quiet(1000), Sound.speech(1200), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.last?.command, .stopListening)
+        XCTAssertFalse(h.conversation)
+        XCTAssertEqual(h.focusChanges, ["spaceterm", nil])
+        XCTAssertEqual(h.cues.last, "splitAttention")
+        XCTAssertEqual(h.phase, .listening, "hands-free stays on")
+    }
+
+    func testInSplitAttentionSpeechWithoutAWordIsIgnoredSilently() {
+        let h = harness()
+        notAddressed(h)
+        notAddressed(h)
+        XCTAssertEqual(h.cues, [])
+        XCTAssertEqual(h.dictations.count, 0)
+        XCTAssertEqual(h.recorded("not-addressed").count, 2)
+        XCTAssertEqual(h.events.filter { if case .notTrigger = $0.event { return true }; return false }.count, 2,
+                       "the client is still told of each")
+    }
+
+    func testAConsumerMovesAttentionWithoutACue() {
+        let h = harness()
+        h.engine.setFocus("spaceterm", why: "test")
+        XCTAssertTrue(h.conversation)
+        h.engine.setFocus(nil, why: "test")
+        XCTAssertFalse(h.conversation)
+        XCTAssertEqual(h.cues, [])
+        XCTAssertEqual(h.focusChanges, [], "said from outside: not passed back out")
+    }
+
+    func testAttentionStaysThroughAStalledOrStoppedSource() {
+        let h = harness()
+        inConversation(h)
+        h.engine.sourceStopped(final: false)
+        h.elapse(60_000)
+        XCTAssertTrue(h.conversation)
+        h.engine.sourceStopped(final: true)
+        XCTAssertEqual(h.engine.focus, "spaceterm", "attention is the user's, not the source's")
+    }
+
+    func testWordsAlwaysListeningCutTheClientsVoiceOff() {
+        let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "No, stop." } }
+        inConversation(h)
+        h.state.clientSpeaking = true
+        h.transcript = "No, stop."
+        h.hear(Sound.quiet(1000), Sound.speech(1500))
+        h.state.clientSpeaking = false
+        h.hear(Sound.quiet(3500))
+        XCTAssertEqual(h.cutIns.count, 1)
+        XCTAssertEqual(h.transcripts.last?.text, "No, stop.")
+        XCTAssertEqual(h.transcripts.last?.interrupted, true)
+    }
+
     // MARK: - Word timings
 
     private let someWords = [TranscribedWord(word: "Control,", startMs: 0, endMs: 300),
@@ -615,11 +695,17 @@ final class HandsFreeEngineTests: XCTestCase {
     }
 
     func testTheTranscriptOnTheWireCarriesItsWordsOnlyWhenTimed() {
-        let bare = HandsFreeService.wire(.transcript(text: "hi", trigger: nil, interrupted: false, reason: "mini", shutdown: false))
+        let bare = HandsFreeService.wire(.transcript(text: "hi", trigger: nil, body: "hi", interrupted: false, reason: "mini"))
         XCTAssertNil(bare["words"])
         XCTAssertNil(bare["startedAt"])
+        XCTAssertTrue(bare["command"] is NSNull)
+        XCTAssertEqual(bare["body"] as? String, "hi")
+        let quiet = HandsFreeService.wire(.transcript(text: "Control, stop talking", trigger: "control", body: "stop talking",
+                                                      interrupted: false, reason: "mini", command: .quiet))
+        XCTAssertEqual(quiet["command"] as? String, "quiet")
+        XCTAssertEqual(quiet["trigger"] as? String, "control")
         let timing = HandsFreeEngine.TranscriptTiming(startedAt: 5_000, words: [TranscribedWord(word: "hi", startMs: 40, endMs: 120)])
-        let timed = HandsFreeService.wire(.transcript(text: "hi", trigger: nil, interrupted: false, reason: "mini", shutdown: false, timing: timing))
+        let timed = HandsFreeService.wire(.transcript(text: "hi", trigger: nil, body: "hi", interrupted: false, reason: "mini", timing: timing))
         XCTAssertEqual(timed["startedAt"] as? Double, 5_000)
         let word = (timed["words"] as? [[String: Any]])?.first
         XCTAssertEqual(word?["word"] as? String, "hi")
@@ -630,7 +716,7 @@ final class HandsFreeEngineTests: XCTestCase {
     private func inConversation(_ h: Harness) {
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
         XCTAssertEqual(h.transcripts.count, 1)
-        h.engine.setAttention(.engaged, by: "spaceterm")
+        h.engine.setFocus("spaceterm", why: "test")
         XCTAssertTrue(h.conversation)
     }
 
@@ -660,213 +746,79 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.recorded("ended").last?["reason"] as? String, "mini")
     }
 
-    func testTheClientsClosesAtIsShown() {
-        let h = harness()
-        inConversation(h)
-        h.engine.setAttention(.engaged, closesAt: 1_234_567, by: "spaceterm")
-        XCTAssertEqual(h.lastState?.closesAt, 1_234_567)
-    }
+    // MARK: Quiet phrases
 
-    func testQuietSaysWhetherAnyoneIsSpeakingOnTheSource() {
-        let h = harness { $0.heard = { _ in "Hmm" } }
-        h.hear(Sound.quiet(500), Sound.speech(300))
-        XCTAssertEqual(h.lastState?.quiet, false, "the user talking")
-        h.hear(Sound.quiet(2000))
-        XCTAssertEqual(h.lastState?.quiet, true)
-        h.state.clientSpeaking = true
-        h.hear(Sound.quiet(200))
-        XCTAssertEqual(h.lastState?.quiet, false, "our voice playing")
-        h.state.clientSpeaking = false
-        h.hear(Sound.quiet(200))
-        XCTAssertEqual(h.lastState?.quiet, true)
-        h.state.deaf = .init(why: "a Fn dictation", cause: .dictation)
-        h.hear(Sound.quiet(200))
-        XCTAssertEqual(h.lastState?.quiet, false, "standing aside")
-    }
-
-    func testLapsingFromTheClientClosesTheWindowWithItsCueThenAlarms() {
-        let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "Sure, I can look" } }
-        inConversation(h)
-        h.engine.setAttention(.lapsed, by: "nobody")
-        XCTAssertTrue(h.conversation, "only a registered client")
-        h.engine.setAttention(.lapsed, by: "spaceterm")
-        XCTAssertFalse(h.conversation)
-        XCTAssertEqual(h.lastState?.attention, .lapsed)
-        XCTAssertEqual(h.cues.last, "conversationClosed")
-        XCTAssertEqual(HandsFreeEngine.Cue.conversationClosed.haptic, "triple")
-        h.hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(500))
-        XCTAssertEqual(h.cues.last, "notWakeWord")
-    }
-
-    func testOnlyTheClientWhoseWindowItIsEndsIt() {
-        let h = harness()
-        h.engine.addClient("home", trigger: "jarvis")
-        inConversation(h)
-        h.engine.setAttention(.dismissed, by: "home")
-        XCTAssertTrue(h.conversation)
-    }
-
-    func testDismissingClosesTheWindowWithItsCueAndNoAlarmFollows() {
-        let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "Sure, I can look" } }
-        inConversation(h)
-        h.engine.setAttention(.dismissed, by: "spaceterm")
-        XCTAssertFalse(h.conversation)
-        XCTAssertEqual(h.cues.last, "conversationClosed")
-        XCTAssertEqual(h.phase, .listening, "hands-free stays on")
-        h.events.removeAll()
-        notAddressed(h)
-        notAddressed(h)
-        XCTAssertEqual(h.cues, [])
-        XCTAssertFalse(h.sounds.contains("pending:on"), "no deciding beep either: they are talking to someone else")
-        XCTAssertEqual(h.recorded("not-wake-word").map { $0["cued"] as? Bool }, [false, false])
-        XCTAssertEqual(h.events.filter { if case .notTrigger = $0.event { return true }; return false }.count, 2,
-                       "the client is still told of each")
-    }
-
-    func testMovingBetweenLapsedAndDismissedPlaysNothing() {
-        let h = harness()
-        h.engine.setAttention(.dismissed, by: "spaceterm")
-        h.engine.setAttention(.lapsed, by: "spaceterm")
-        XCTAssertEqual(h.cues, [])
-        XCTAssertEqual(h.lastState?.attention, .lapsed)
-    }
-
-    func testLapsedTheAlarmSoundsEveryTimeForTheClientToCount() {
-        let h = harness()
-        for _ in 0..<5 { notAddressed(h) }
-        XCTAssertEqual(h.cues, Array(repeating: "notWakeWord", count: 5))
-        XCTAssertEqual(h.checks.count, 5, "still listening for the trigger word")
-    }
-
-    func testStopListeningIsTheClientsToActOn() {
-        let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "Stop listening" } }
-        inConversation(h)
-        h.transcript = "Stop listening."
-        h.hear(Sound.quiet(1000), Sound.speech(1200), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.last?.text, "Stop listening.")
-        XCTAssertTrue(h.conversation, "engaged until the client says otherwise")
-    }
-
-    func testWindowStaysThroughAStalledSource() {
-        let h = harness()
-        inConversation(h)
-        h.engine.sourceStopped(final: false)
-        h.elapse(60_000)
-        XCTAssertTrue(h.conversation)
-        h.engine.sourceStopped(final: true)
-        XCTAssertFalse(h.conversation)
-        XCTAssertNotEqual(h.cues.last, "conversationClosed")
-    }
-
-    func testWordsInTheWindowCutTheClientsVoiceOff() {
-        let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "No, stop." } }
-        inConversation(h)
-        h.state.clientSpeaking = true
-        h.transcript = "No, stop."
-        h.hear(Sound.quiet(1000), Sound.speech(1500))
-        h.state.clientSpeaking = false
-        h.hear(Sound.quiet(3500))
-        XCTAssertEqual(h.cutIns.count, 1)
-        XCTAssertEqual(h.transcripts.last?.text, "No, stop.")
-        XCTAssertEqual(h.transcripts.last?.interrupted, true)
-    }
-
-    // MARK: Shutdown
-
-    /// Speech heard with the window shut that does not start with the trigger word.
+    /// Speech heard in split attention that does not start with a consumer's word.
     private func notAddressed(_ h: Harness) {
         h.heard = { _ in "Sure, I can look" }
         h.hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(3500))
     }
 
-    func testTriggerShutdownIsSentWithItsCue() {
-        let h = harness { $0.transcript = "Control, shut down." }
+    func testControlStopTalkingQuietsControlAlone() {
+        let h = harness { $0.transcript = "Control, stop talking." }
+        h.engine.addClient("home", words: ["jarvis"])
+        h.engine.setFocus("spaceterm", why: "test")
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.first?.shutdown, true)
-        XCTAssertEqual(h.cues, ["dictationStart", "dictationEnd", "shutdown"])
+        XCTAssertEqual(h.transcripts.map(\.command), [.quiet])
+        XCTAssertEqual(h.transcripts.map(\.client), ["spaceterm"], "said to Control: only Control")
+        XCTAssertFalse(h.conversation, "back to split attention")
+        XCTAssertEqual(h.cues.last, "splitAttention")
+        XCTAssertEqual(h.phase, .listening, "hands-free stays on")
     }
 
-    func testShutdownEndsAnEngagedWindowWithItsCue() {
-        let h = harness(justTurnedOn: true) { $0.transcript = "Shut down."; $0.heard = { _ in "Shut down" } }
-        h.hear(Sound.quiet(1000), Sound.speech(1000), Sound.quiet(3500))
-        XCTAssertFalse(h.conversation)
-        XCTAssertEqual(h.cues.last, "shutdown")
+    func testEveryQuietPhraseCountsAlwaysListeningAndGoesToEveryConsumer() {
+        for phrase in ["Stop talking.", "Stop conversation", "Stop the conversation.", "End conversation.",
+                       "End the conversation", "Shutdown.", "Shut down", "Let me turn this off.", "Lemme turn this thing off"] {
+            let h = harness(justTurnedOn: true) { $0.transcript = phrase; $0.heard = { _ in "Stop" } }
+            h.engine.addClient("home", words: ["jarvis"])
+            h.hear(Sound.quiet(1000), Sound.speech(1000), Sound.quiet(3500))
+            XCTAssertEqual(Set(h.transcripts.compactMap(\.client)), ["spaceterm", "home"], phrase)
+            XCTAssertTrue(h.transcripts.allSatisfy { $0.command == .quiet }, phrase)
+            XCTAssertFalse(h.conversation, phrase)
+            XCTAssertEqual(h.cues.last, "splitAttention", phrase)
+        }
     }
 
-    func testShutdownInsideALongerRequestDoesNotCount() {
+    func testAQuietPhraseInsideALongerRequestIsWords() {
         let h = harness { $0.transcript = "Control, shut down the dev server." }
         h.hear(Sound.quiet(1500), Sound.speech(2500), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.first?.shutdown, false)
+        XCTAssertNil(h.transcripts.first?.command)
+        XCTAssertEqual(h.transcripts.first?.body, "shut down the dev server.")
     }
 
-    func testLetMeTurnThisOffWithoutTheTriggerIsCheckedWholeOnceItEnds() {
-        let h = harness { $0.heard = { $0 == 0 ? "Let me turn" : "Let me turn this off." } }
-        h.state.clientSpeaking = true
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(1000))
-        XCTAssertEqual(h.checks.count, 2)
-        XCTAssertGreaterThan(h.checks[1], h.checks[0])
-        XCTAssertEqual(h.dictations.count, 0)
-        XCTAssertEqual(h.transcripts.map(\.text), ["let me turn this off"])
-        XCTAssertEqual(h.transcripts.first?.shutdown, true)
-        XCTAssertEqual(h.cutIns, [], "over the client's voice, cutting it off is left to the client letting go")
-        XCTAssertEqual(h.cues.last, "shutdown")
-        // Kept turned down from the first syllable until then.
-        XCTAssertEqual(h.ducks, [true, false])
+    func testAQuietPhraseWithoutAWordIsHeardInSplitAttention() {
+        for (start, whole) in [("Let me turn", "Let me turn this off."), ("Stop", "Stop talking."), ("End", "End conversation."),
+                               ("Shut", "Shut down."), ("Let me turn this", "Let me turn this thing off.")] {
+            let h = harness { $0.heard = { $0 == 0 ? start : whole } }
+            h.engine.addClient("home", words: ["jarvis"])
+            h.state.clientSpeaking = true
+            h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(1000))
+            XCTAssertEqual(h.checks.count, 2, whole)
+            XCTAssertGreaterThan(h.checks[1], h.checks[0], whole)
+            XCTAssertEqual(h.dictations.count, 0, whole)
+            XCTAssertEqual(h.transcripts.map(\.text), [whole, whole], whole)
+            XCTAssertEqual(Set(h.transcripts.compactMap(\.client)), ["spaceterm", "home"], whole)
+            XCTAssertEqual(h.transcripts.first?.command, .quiet, whole)
+            XCTAssertEqual(h.cutIns, [], "over the client's voice, cutting it off is left to the consumer going quiet")
+            XCTAssertEqual(h.cues, ["splitAttention"], whole)
+            // Kept turned down from the first syllable until then.
+            XCTAssertEqual(h.ducks, [true, false], whole)
+        }
     }
 
-    func testLetMeTurnThisOffThatWasSomethingElseGetsTheAlarm() {
+    func testAQuietPhraseStartThatWasSomethingElseIsIgnored() {
         let h = harness { $0.heard = { $0 == 0 ? "Let me turn" : "Let me turn the page" } }
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(1000))
         XCTAssertEqual(h.transcripts.count, 0)
-        XCTAssertEqual(h.cues, ["notWakeWord"])
+        XCTAssertEqual(h.cues, [])
     }
 
-    func testLetMeTurnThisOffThatRunsOnIsLetGo() {
-        let h = harness { $0.heard = { _ in "Let me turn" } }
+    func testAQuietPhraseStartThatRunsOnIsLetGo() {
+        let h = harness { $0.heard = { _ in "Stop" } }
         h.hear(Sound.quiet(1500), Sound.speech(6000), Sound.quiet(1000))
         XCTAssertEqual(h.checks.count, 1)
-        XCTAssertEqual(h.cues, ["notWakeWord"])
-    }
-
-    // MARK: The pending beep
-
-    func testPendingWhileDecidingThenOffBeforeTheChirp() {
-        let h = harness()
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.sounds, ["pending:on", "pending:off", "dictationStart", "dictationEnd"])
-    }
-
-    func testNotPendingInTheWindow() {
-        let h = harness(justTurnedOn: true) { $0.heard = { _ in "What is" } }
-        h.events.removeAll()
-        h.hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.sounds, ["dictationStart", "dictationEnd"])
-    }
-
-    func testPendingThroughASlowCheckThenTheSadTune() {
-        let h = harness { $0.slowChecks = true; $0.heard = { _ in "Something" } }
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(800))
-        XCTAssertEqual(h.sounds, ["pending:on"])
-        h.answerChecks()
-        h.hear(Sound.quiet(100))
-        XCTAssertEqual(h.sounds, ["pending:on", "pending:off", "notWakeWord"])
-        XCTAssertEqual(h.dictations.count, 0)
-    }
-
-    func testACoughTooShortToBeWordsStopsThePendingBeepUnchecked() {
-        let h = harness()
-        h.hear(Sound.quiet(1500), Sound.speech(150), Sound.quiet(1000))
-        XCTAssertEqual(h.checks.count, 0)
-        XCTAssertEqual(h.sounds, ["pending:on", "pending:off"])
-    }
-
-    func testStopsWhenTheSourceGoesMidSpeech() {
-        let h = harness()
-        h.hear(Sound.quiet(1500), Sound.speech(300))
-        XCTAssertEqual(h.sounds, ["pending:on"])
-        h.engine.sourceStopped(final: true)
-        XCTAssertEqual(h.sounds, ["pending:on", "pending:off"])
-        XCTAssertEqual(h.phase, .off)
+        XCTAssertEqual(h.cues, [])
+        XCTAssertEqual(h.recorded("quiet-check").first?["verdict"] as? String, "too-long")
     }
 
     // MARK: Turned off on purpose
@@ -933,9 +885,55 @@ final class HandsFreeEngineTests: XCTestCase {
 
     func testTheTriggerWordPicksTheClient() {
         let h = harness { $0.heard = { _ in "Jarvis, lights" }; $0.transcript = "Jarvis, lights on." }
-        h.engine.addClient("home", trigger: "jarvis")
+        h.engine.addClient("home", words: ["jarvis"])
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.events.first { if case .transcript = $0.event { return true }; return false }?.client, "home")
+        XCTAssertEqual(h.transcripts.map(\.client), ["home"])
+        XCTAssertEqual(h.transcripts.first?.trigger, "jarvis")
+        XCTAssertEqual(h.transcripts.first?.body, "lights on.")
+        XCTAssertEqual(h.cueTargets.last, .some(nil), "the cue is the source's owner's to play")
+    }
+
+    func testAnAliasIsTheSameConsumer() {
+        let h = harness { $0.heard = { _ in "Patrol, what is" }; $0.transcript = "Patrol, what is Kevin doing?" }
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.map(\.client), ["spaceterm"])
+        XCTAssertEqual(h.transcripts.first?.trigger, "control", "the trigger word, whichever word was said")
+        XCTAssertEqual(h.transcripts.first?.body, "what is Kevin doing?")
+    }
+
+    func testAlwaysListeningToOneAnotherConsumersWordGoesToItAndTheFocusStays() {
+        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Jarvis, lights" }; $0.transcript = "Jarvis, lights on." }
+        h.engine.addClient("home", words: ["jarvis"])
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.map(\.client), ["home"])
+        XCTAssertEqual(h.engine.focus, "spaceterm")
+        XCTAssertEqual(h.cues.last, "alwaysListening")
+        h.heard = { _ in "What is Kevin doing" }
+        h.transcript = "What is Kevin doing?"
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.last?.client, "spaceterm", "everything else to the focus")
+    }
+
+    func testAnotherConsumerSaidAlwaysListeningTakesTheFocus() {
+        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Jarvis, sidebar" }; $0.transcript = "Jarvis, sidebar." }
+        h.engine.addClient("home", words: ["jarvis"])
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.engine.focus, "home")
+        XCTAssertEqual(h.focusChanges.last, "home")
+        h.heard = { _ in "Lights off" }
+        h.transcript = "Lights off."
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.last?.client, "home")
+    }
+
+    func testAConsumerLeavingTakesItsFocusWithIt() {
+        let h = harness()
+        h.engine.addClient("home", words: ["jarvis"])
+        h.engine.setFocus("home", why: "test")
+        h.engine.removeClient("home")
+        XCTAssertNil(h.engine.focus)
+        h.engine.removeClient("spaceterm")
+        XCTAssertEqual(h.engine.clients, ["spaceterm"], "the owner is never removed: its source ends with it")
     }
 
     // MARK: Through our own voice (the echo experiment)
@@ -958,7 +956,6 @@ final class HandsFreeEngineTests: XCTestCase {
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(800))
         XCTAssertEqual(h.checks.count, 1)
         XCTAssertEqual(h.cues, [])
-        XCTAssertFalse(h.sounds.contains("pending:on"), "the deciding beep played for our own voice")
     }
 
     func testThroughOurVoiceTheTriggerWordCutsIn() {

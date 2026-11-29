@@ -15,6 +15,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private let wordOverlay = NSMenuItem(title: "Word Overlay", action: nil, keyEquivalent: "")
     private let muteSystemAudio = NSMenuItem(title: "Mute System Audio While Dictating", action: #selector(toggleMuteSystemAudio), keyEquivalent: "")
     private let typeInsteadOfPaste = NSMenuItem(title: "Type Text Instead of Pasting", action: #selector(toggleTypeInsteadOfPaste), keyEquivalent: "")
+    private let openAtLogin = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
     private let retypeClipboard = NSMenuItem(title: "Use Clipboard for Next Re-type", action: #selector(toggleRetypeClipboard), keyEquivalent: "")
     private let keepMicOpen = NSMenuItem(title: "Keep Microphone Always On", action: #selector(toggleKeepMicOpen), keyEquivalent: "")
     private let keepMicOpenForWireless = NSMenuItem(title: "Only When Using AirPods (Bluetooth)", action: #selector(toggleKeepMicOpenForWireless), keyEquivalent: "")
@@ -202,8 +203,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         echoExperiment.target = self; menu.addItem(echoExperiment)
         let copyPath = NSMenuItem(title: "Copy Log Path", action: #selector(copyLogPath), keyEquivalent: "")
         copyPath.target = self; menu.addItem(copyPath)
-        let login = NSMenuItem(title: "Open at Login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self; menu.addItem(login)
+        openAtLogin.target = self; menu.addItem(openAtLogin)
         // Which build is running, right next to the item that restarts it: the
         // version changing is how you know the restart picked up the last build
         // (see BuildInfo).
@@ -281,6 +281,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         keepMicOpenForWireless.state = (keepMicOpenForWirelessState?() ?? false) ? .on : .off
         macMicrophoneWithHeadsets.state = (macMicrophoneWithHeadsetsState?() ?? false) ? .on : .off
         echoExperiment.state = (echoExperimentState?() ?? false) ? .on : .off
+        openAtLogin.state = (launchAtLoginState?() ?? false) ? .on : .off
         rebuild(stt.submenu!, entries: sttHistoryProvider?() ?? [], retry: onRetrySTT, copy: onCopySTT,
                 copyRaw: onCopyRawSTT)
         rebuild(commands.submenu!, entries: commandHistoryProvider?() ?? [], retry: onRetryCommand, copy: onCopyCommand,
@@ -365,7 +366,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     @objc private func restartKokoro() { onRestartKokoro?() }
     @objc private func uninstallKokoro() { onUninstallKokoro?() }
     @objc private func showKokoroLog() { onShowKokoroLog?() }
-    @objc private func toggleLogin() { _ = onToggleLaunchAtLogin?() }
+    @objc private func toggleLogin() { openAtLogin.state = (onToggleLaunchAtLogin?() ?? false) ? .on : .off }
     @objc private func toggleTapToToggle() { tapToToggle.state = (onToggleTapToToggle?() ?? false) ? .on : .off }
     @objc private func cycleWordOverlayItem() { cycleWordOverlay() }
     /// Advance the overlay placement, from the submenu's "Next Placement" or the

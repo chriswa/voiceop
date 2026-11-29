@@ -23,7 +23,15 @@ enum LaunchAtLogin {
     @discardableResult
     static func toggle() -> Bool {
         UserDefaults.standard.set(true, forKey: configuredKey)
+        // Registered but blocked in System Settings: registering again only
+        // re-posts the "Login Items changed" notice, so send the user to the switch.
+        if SMAppService.mainApp.status == .requiresApproval {
+            Log.log("launch-at-login: requires approval; opening Login Items settings")
+            SMAppService.openSystemSettingsLoginItems()
+            return false
+        }
         setEnabled(!isEnabled)
+        Log.log("launch-at-login: toggled, status=\(SMAppService.mainApp.status.rawValue) enabled=\(isEnabled)")
         return isEnabled
     }
 

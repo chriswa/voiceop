@@ -1,0 +1,85 @@
+import AppKit
+import AVFoundation
+
+/// AirPods presses while Voice Operator holds their microphone, passed on to the music player.
+///
+/// With the AirPods microphone open, macOS treats a press as "mute the microphone" for the app
+/// that is recording, not as play/pause, and only delivers it to a recording app that has
+/// opted in by registering an input-mute handler. Without one, audiomxd logs "no recording
+/// audio apps found that are opted in to input muting", macOS plays its rejection chime, and
+/// the music player never hears the press.
+///
+/// So the handler is registered every time the capture engine starts (registering at launch,
+/// before anything records, left the app not opted in), and each press is passed on as the
+/// keyboard's media keys, counted the way the AirPods count them when music plays: one press
+/// play/pause, two next track, three previous track. The microphone stays unmuted: Voice
+/// Operator keeps listening.
+@MainActor
+enum AirPodsPlayPause {
+    /// The first call after registering is macOS syncing the state, not a press.
+    private static var awaitingSync = false
+    private static var presses = 0
+    private static var settle: DispatchWorkItem?
+    /// How long after a press another one still counts as part of it.
+    static let window: TimeInterval = 0.45
+
+    /// Call once capture is running (and again whenever it starts afresh).
+    static func arm() {
+        do {
+            awaitingSync = true
+            // Called on AudioSession's own queue: the closure must not be main-actor isolated
+            // (Swift traps on the isolation check), so it only hops over.
+            try AVAudioApplication.shared.setInputMuteStateChangeHandler(Self.muteGesture)
+            Log.log("airpods press: armed (presses go to the music player while the microphone is held)")
+        } catch {
+            Log.log("airpods press: couldn't take the mute gesture: \(error)")
+        }
+    }
+
+    private nonisolated static let muteGesture: @Sendable (Bool) -> Bool = { muted in
+        DispatchQueue.main.async { MainActor.assumeIsolated { gesture(muted) } }
+        return true
+    }
+
+    private static func gesture(_ muted: Bool) {
+        if awaitingSync {
+            awaitingSync = false
+            Log.log("airpods press: initial mute state \(muted) (not a press)")
+            if muted { unmute() }
+            return
+        }
+        // Our own unmute comes back as `false`: every press asks for `true`.
+        guard muted else { return }
+        unmute()
+        presses += 1
+        settle?.cancel()
+        let work = DispatchWorkItem { MainActor.assumeIsolated { finish() } }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + window, execute: work)
+    }
+
+    private static func unmute() {
+        try? AVAudioApplication.shared.setInputMuted(false)
+    }
+
+    private static func finish() {
+        let n = presses
+        presses = 0
+        // NX_KEYTYPE_PLAY 16, NX_KEYTYPE_NEXT 17, NX_KEYTYPE_PREVIOUS 18.
+        let (key, name) = n >= 3 ? (18, "previous track") : n == 2 ? (17, "next track") : (16, "play/pause")
+        Log.log("airpods press: \(n) press(es) → \(name)")
+        post(key)
+    }
+
+    /// A media key, down and up, as the keyboard sends it.
+    private static func post(_ key: Int) {
+        for down in [true, false] {
+            let state = down ? 0xa : 0xb
+            let event = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                           modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(state << 8)),
+                                           timestamp: 0, windowNumber: 0, context: nil,
+                                           subtype: 8, data1: (key << 16) | (state << 8), data2: -1)
+            event?.cgEvent?.post(tap: .cghidEventTap)
+        }
+    }
+}

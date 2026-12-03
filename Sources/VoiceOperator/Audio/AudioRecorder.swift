@@ -625,6 +625,8 @@ final class AudioRecorder: @unchecked Sendable {
             try engine.start()
             trace?.mark("engine-start")
             lock.lock(); micIsOpen = true; lock.unlock()
+            // Now that we record, take the AirPods' presses (see AirPodsPlayPause).
+            DispatchQueue.main.async { MainActor.assumeIsolated { AirPodsPlayPause.arm() } }
             return nil
         } catch {
             input.removeTap(onBus: 0)

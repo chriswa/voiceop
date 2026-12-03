@@ -9,24 +9,28 @@ import AVFoundation
 /// Operator keeps listening.
 @MainActor
 enum AirPodsPlayPause {
-    private static var resetting = false
+    private static var lastForward: Date?
 
     static func install() {
         do {
-            try AVAudioApplication.shared.setInputMuteStateChangeHandler { _ in
-                DispatchQueue.main.async { forward() }
-                return true
-            }
+            // Called on AudioSession's own queue, not the main thread: the closure mustn't be
+            // main-actor isolated (Swift traps on the isolation check), so it only hops over.
+            try AVAudioApplication.shared.setInputMuteStateChangeHandler(Self.muteGesture)
             Log.log("airpods press: handled while the microphone is held (forwarded as play/pause)")
         } catch {
             Log.log("airpods press: couldn't take the mute gesture: \(error)")
         }
     }
 
+    private nonisolated static let muteGesture: @Sendable (Bool) -> Bool = { _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { forward() } }
+        return true
+    }
+
     private static func forward() {
-        guard !resetting else { return }
-        resetting = true
-        defer { resetting = false }
+        // Our own unmute below may come back through the handler: one press is one play/pause.
+        if let last = lastForward, Date().timeIntervalSince(last) < 0.6 { return }
+        lastForward = Date()
         try? AVAudioApplication.shared.setInputMuted(false)
         Log.log("airpods press: forwarded as play/pause")
         postPlayPause()

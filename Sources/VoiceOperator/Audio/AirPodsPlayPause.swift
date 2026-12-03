@@ -23,8 +23,38 @@ enum AirPodsPlayPause {
     /// How long after a press another one still counts as part of it.
     static let window: TimeInterval = 0.45
 
+    /// Silence played to the output while armed. Experiment: macOS seemed to drop the app's
+    /// opt-in once its session fell back from play-and-record to record only (the output
+    /// stopping); a silent output keeps it play-and-record.
+    private static var keepalive: AVAudioEngine?
+
+    private static func keepOutputRunning() {
+        if let keepalive, keepalive.isRunning { return }
+        let engine = AVAudioEngine()
+        let format = engine.outputNode.inputFormat(forBus: 0)
+        let silence = AVAudioSourceNode(renderBlock: Self.renderSilence)
+        engine.attach(silence)
+        engine.connect(silence, to: engine.mainMixerNode, format: format)
+        do {
+            try engine.start()
+            keepalive = engine
+            Log.log("airpods press: silent output running (keeps the session play-and-record)")
+        } catch {
+            Log.log("airpods press: silent output failed: \(error)")
+        }
+    }
+
+    /// Runs on the audio thread: not main-actor isolated (Swift traps on the isolation check).
+    nonisolated(unsafe) private static let renderSilence: AVAudioSourceNodeRenderBlock = { @Sendable _, _, _, abl in
+        for buffer in UnsafeMutableAudioBufferListPointer(abl) {
+            if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
+        }
+        return noErr
+    }
+
     /// Call once capture is running (and again whenever it starts afresh).
     static func arm() {
+        keepOutputRunning()
         do {
             awaitingSync = true
             // Called on AudioSession's own queue: the closure must not be main-actor isolated

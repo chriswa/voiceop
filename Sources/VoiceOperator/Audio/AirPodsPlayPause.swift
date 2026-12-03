@@ -52,9 +52,21 @@ enum AirPodsPlayPause {
         return noErr
     }
 
+    private static var observer: NSObjectProtocol?
+
     /// Call once capture is running (and again whenever it starts afresh).
     static func arm() {
         keepOutputRunning()
+        // The handler alone isn't the opt-in: audiomxd also wants the app to observe the
+        // input-mute notification (that sets PrefersBluetoothAccessoryMutingMacOS for it),
+        // or it reports "no recording audio apps found that are opted in to input muting".
+        if observer == nil {
+            observer = NotificationCenter.default.addObserver(forName: AVAudioApplication.inputMuteStateChangeNotification,
+                                                              object: AVAudioApplication.shared, queue: .main) { note in
+                let muted = (note.userInfo?[AVAudioApplication.muteStateKey] as? NSNumber)?.boolValue
+                Log.log("airpods press: mute notification (muted \(muted.map(String.init(describing:)) ?? "?"))")
+            }
+        }
         do {
             awaitingSync = true
             // Called on AudioSession's own queue: the closure must not be main-actor isolated

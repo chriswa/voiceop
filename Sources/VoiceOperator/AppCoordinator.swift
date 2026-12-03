@@ -36,8 +36,6 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         TerminationSignal.routeSIGTERMToGracefulQuit()
         LaunchAtLogin.enableByDefaultOnce()
         AVCaptureDevice.requestAccess(for: .audio) { granted in Log.log("mic access request → granted=\(granted)") }
-        // An AirPods press while we hold their microphone: play/pause for the music, not a mute.
-        AirPodsPlayPause.install()
         arbiter.onStatus = { [weak self] in self?.currentStatus = $0; self?.menuBar.update(status: $0) }
         arbiter.onTranscriptStyle = { [weak self] in self?.menuBar.update(style: $0) }
         arbiter.onStreamHealth = { [weak self] in self?.menuBar.update(streamHealth: $0) }

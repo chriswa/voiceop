@@ -22,15 +22,8 @@ enum AirPodsPlayPause {
         }
     }
 
-    /// Only a request to mute is a press: we always put the mic back to unmuted, so every press
-    /// asks for `true`. Opening the mic (launch, a device change) reports `false` and our own
-    /// unmute echoes `false`, and neither is a press.
-    private nonisolated static let muteGesture: @Sendable (Bool) -> Bool = { muted in
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                if muted { forward() } else { Log.log("airpods press: mute state false reported (not a press)") }
-            }
-        }
+    private nonisolated static let muteGesture: @Sendable (Bool) -> Bool = { _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { forward() } }
         return true
     }
 

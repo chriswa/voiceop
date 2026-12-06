@@ -33,8 +33,11 @@ final class SpeechHTTPService: @unchecked Sendable {
     /// `startedAt` on the hands-free `transcript`; 20 removed
     /// `transcription_provider`, `shadow_provider` and `incognito` from
     /// `/v1/status`, and the 403 `{"error": "incognito"}` refusals; 21 removed
-    /// Claude Code voice mode — `/v1/voice-mode/…` and `voice_mode` in `/v1/status`.
-    static let discoveryVersion = 21
+    /// Claude Code voice mode — `/v1/voice-mode/…` and `voice_mode` in `/v1/status`;
+    /// 22 added `client` alone on `POST /v1/speech` (a hands-free consumer
+    /// speaking on the Mac: its voice, and its cut-ins) and `voice` on the
+    /// hands-free `hello`.
+    static let discoveryVersion = 22
     private var listener: NWListener?
 
     /// What `/v1/status` reports: which build this is and what it is doing.
@@ -236,7 +239,10 @@ final class SpeechHTTPService: @unchecked Sendable {
         }
         if r.method == "POST", r.path == "/v1/speech" {
             let parts: [SpeechJobManager.Part]
-            switch SpeechRequestBody.parts(from: r.body) {
+            // `client` alone (no `device`): a hands-free consumer speaking here — in its voice, and cut off for it.
+            let client = Self.deviceTarget(r.body) == nil ? Self.speakingClient(r.body) : nil
+            switch SpeechRequestBody.parts(from: r.body,
+                                           defaultVoice: client.flatMap(HandsFreeVoices.shared.voice(for:)) ?? SpeechRequestBody.defaultVoice) {
             case .success(let parsed): parts = parsed
             case .failure(let rejection): return .init(status: rejection.status, object: rejection.object)
             }
@@ -249,7 +255,7 @@ final class SpeechHTTPService: @unchecked Sendable {
             }
             // Service mode never plays on the Mac: speech is for a device only.
             if ServiceMode.isService { return .init(status: 400, object: ["error": "device_required"]) }
-            guard let result = await SpeechJobManager.shared.enqueue(parts: parts) else { return .init(status: 503, object: ["error": "speech_unavailable"]) }
+            guard let result = await SpeechJobManager.shared.enqueue(parts: parts, client: client) else { return .init(status: 503, object: ["error": "speech_unavailable"]) }
             if result.error == "speech_muted" { return .init(status: 503, object: ["error": "speech_muted"]) }
             return .init(status: 202, object: object(result))
         }
@@ -354,6 +360,13 @@ final class SpeechHTTPService: @unchecked Sendable {
         }
     }
     /// `client` and `device` on a `POST /v1/speech` body: speech for that device, not this Mac.
+    /// `client` on a `POST /v1/speech` body without `device`: the hands-free consumer it speaks for.
+    static func speakingClient(_ body: Data) -> String? {
+        guard let o = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let client = o["client"] as? String, !client.isEmpty else { return nil }
+        return client
+    }
+
     static func deviceTarget(_ body: Data) -> (client: String, device: String)? {
         guard let o = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let client = o["client"] as? String, let device = o["device"] as? String else { return nil }
@@ -442,7 +455,7 @@ enum SpeechRequestBody {
         }
     }
 
-    static func parts(from body: Data) -> Swift.Result<[SpeechJobManager.Part], Rejection> {
+    static func parts(from body: Data, defaultVoice: String = defaultVoice) -> Swift.Result<[SpeechJobManager.Part], Rejection> {
         guard let o = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else {
             return .failure(Rejection(status: 400, error: "text_required"))
         }

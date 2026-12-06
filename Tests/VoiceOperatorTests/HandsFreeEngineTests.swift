@@ -525,6 +525,28 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.ducks, [])
     }
 
+    func testCutInGoesToTheConsumerVoiceOperatorIsSpeakingFor() {
+        let h = harness { $0.transcript = "Jarvis, hold on."; $0.heard = { _ in "Jarvis" } }
+        h.engine.addClient("home", words: ["jarvis"])
+        h.state.voiceOperatorSpeaking = true
+        h.state.speakingClient = "home"
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        let targets = h.events.compactMap { if case .cutIn = $0.event { return $0.client ?? "owner" }; return nil }
+        XCTAssertEqual(targets, ["home"], "home's voice was playing, so home is the one cut off")
+        XCTAssertEqual(h.transcripts.map(\.client), ["home"])
+        XCTAssertEqual(h.transcripts.map(\.interrupted), [true])
+    }
+
+    func testCutInForAConsumerNoLongerConnectedGoesToTheOwner() {
+        let h = harness { $0.slowChecks = true }
+        h.state.voiceOperatorSpeaking = true
+        h.state.speakingClient = "gone"
+        h.hear(Sound.quiet(1500), Sound.speech(2000))
+        h.answerChecks()
+        let targets = h.events.compactMap { if case .cutIn = $0.event { return $0.client ?? "owner" }; return nil }
+        XCTAssertEqual(targets, ["owner"])
+    }
+
     func testDucksForAnyoneSpeakingAndBackUpWhenItWasNotForTheClient() {
         let h = harness { $0.heard = { _ in "Something else" } }
         h.state.clientSpeaking = true
@@ -1004,5 +1026,32 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(echo?["throughEcho"] as? Bool, true)
         XCTAssertGreaterThan(echo?["speechPercent"] as? Int ?? 0, 40)
         XCTAssertEqual(h.ducks, [])
+    }
+}
+
+final class HandsFreeVoicesTests: XCTestCase {
+    func testAssignsAVoiceOfTheKindNobodyElseHas() {
+        let voices = HandsFreeVoices()
+        let pool = HandsFreeVoices.pools["female"]!
+        var given: Set<String> = []
+        for i in 0..<pool.count {
+            let voice = voices.assign("agent\(i)", kind: "female")!
+            XCTAssertTrue(pool.contains(voice))
+            XCTAssertFalse(given.contains(voice), "no reuse while any is free")
+            given.insert(voice)
+        }
+        XCTAssertNotNil(voices.assign("one-too-many", kind: "female"), "reuses once all are taken")
+        XCTAssertNil(voices.assign("x", kind: "robot"))
+        voices.release("agent0")
+        XCTAssertNil(voices.voice(for: "agent0"))
+    }
+
+    func testSpeechTakesTheClientsVoiceWhenItNamesNone() throws {
+        let body = Data(#"{"text":"Hello.","client":"juniper"}"#.utf8)
+        let parts = try SpeechRequestBody.parts(from: body, defaultVoice: "bf_emma").get()
+        XCTAssertEqual(parts.map(\.voice), ["bf_emma"])
+        XCTAssertEqual(SpeechHTTPService.speakingClient(body), "juniper")
+        let named = try SpeechRequestBody.parts(from: Data(#"{"text":"Hi.","voice":"am_adam"}"#.utf8), defaultVoice: "bf_emma").get()
+        XCTAssertEqual(named.map(\.voice), ["am_adam"])
     }
 }

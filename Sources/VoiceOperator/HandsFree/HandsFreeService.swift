@@ -357,6 +357,11 @@ final class HandsFreeService: @unchecked Sendable {
             connection.send(["type": "welcome", "protocol": Self.protocolVersion])
             return
         }
+        let voiceKind = message["voice"] as? String
+        if let voiceKind, HandsFreeVoices.pools[voiceKind] == nil {
+            refuse("invalid_voice", "voice: \"female\" or \"male\"")
+            return
+        }
         if let refusal = register(name, trigger: message["trigger"] as? String, aliases: message["aliases"],
                                   link: connection) {
             refuse(refusal.error, refusal.detail)
@@ -364,7 +369,12 @@ final class HandsFreeService: @unchecked Sendable {
         }
         connection.role = .control
         connection.client = name
-        connection.send(["type": "welcome", "protocol": Self.protocolVersion])
+        var welcome: [String: Any] = ["type": "welcome", "protocol": Self.protocolVersion]
+        if let voiceKind, let voice = HandsFreeVoices.shared.assign(name, kind: voiceKind) {
+            welcome["voice"] = voice
+            Log.log("hands-free: \(name) speaks as \(voice)")
+        }
+        connection.send(welcome)
     }
 
     struct Refusal: Error, Equatable {
@@ -424,6 +434,7 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: \(connection.client) disconnected")
             stopClient(connection.client, why: "disconnected")
             clients[connection.client] = nil
+            HandsFreeVoices.shared.release(connection.client)
             for engine in engines { engine.removeClient(connection.client) }
         case .stream:
             if let session = connection.session { suspend(session) }
@@ -507,6 +518,7 @@ final class HandsFreeService: @unchecked Sendable {
         var state = HandsFreeEngine.SourceState()
         let speaking = host.speaking
         state.voiceOperatorSpeaking = speaking
+        if speaking { state.speakingClient = SpeechJobManager.speakingClient.withLock { $0 } }
         if host.fnDictating {
             state.deaf = .init(why: "a Fn dictation", cause: .dictation)
         } else if host.speakers, host.speakingOrRinging(tailMs: Self.playbackTailMs) {

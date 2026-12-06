@@ -207,6 +207,10 @@ final class HandsFreeEngine: @unchecked Sendable {
         /// Voice Operator speaking for a client (on the Mac): cut off by the
         /// trigger word too, and holding the window open.
         var voiceOperatorSpeaking = false
+        /// The consumer whose speech Voice Operator is playing (`POST /v1/speech`
+        /// with `client`), when it said; nil for the owner's or anyone's untagged.
+        /// A cut-in goes to it, not the owner.
+        var speakingClient: String?
         /// The echo experiment (`EchoExperiment`): our own voice is playing, or
         /// ringing out, where the microphone hears it, and is listened through
         /// rather than stood aside for. Only the trigger word counts then, even
@@ -662,9 +666,11 @@ final class HandsFreeEngine: @unchecked Sendable {
             publishState()
             return
         }
-        // Said over the owner's voice — the voice on this source: cut it off, dated to when they began.
+        // Said over a voice on this source — the owner's, or a consumer's Voice Operator speaks for: cut it off, dated to when they began.
         let state = sourceState()
         let interrupting = state.clientSpeaking || state.voiceOperatorSpeaking
+        // Whose voice it is: a consumer Voice Operator is speaking for, else the owner's.
+        let speaker = state.speakingClient.flatMap { consumers[$0] != nil ? $0 : nil } ?? owner
         if interrupting {
             // From the first syllable, in audio heard — so a check that took a while costs none of it.
             let msAgo = Int(listener.msSince(candidate.start).rounded())
@@ -674,11 +680,14 @@ final class HandsFreeEngine: @unchecked Sendable {
             // How far into the reply they began: echo leaking through cancellation starts early, and the same each time.
             if let e = echo { detail["intoReplyMs"] = max(0, Int(Double(e.frames) * HandsFreeAudio.frameMs) - msAgo) }
             echo?.cutIns += 1
+            if speaker != owner { detail["speaker"] = speaker }
             deps.record("interrupt", detail)
-            emit(nil, .cutIn(msAgo: msAgo))
+            // To whoever's voice it was: the owner's, unless Voice Operator was speaking for another consumer.
+            emit(speaker == owner ? nil : speaker, .cutIn(msAgo: msAgo))
         }
-        // Only the owner's voice plays here, so only words for it interrupted it.
-        respond(candidate, client: client, addressed: verdict.addressee != nil, interrupted: interrupting && client == owner)
+        // Only words for the consumer that was speaking interrupted it.
+        respond(candidate, client: client, addressed: verdict.addressee != nil,
+                interrupted: interrupting && client == speaker)
     }
 
     // MARK: - Dictation

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Sentence-aware, FIFO speech queue used by the local HTTP service and the
 /// explicit Speak Clipboard action. Jobs acknowledge only complete sentences.
@@ -71,6 +72,8 @@ actor SpeechJobManager {
         var state: State = .inProgress
         var playbackState: PlaybackState? = .queued
         var local = false
+        /// The hands-free consumer it speaks for (`POST /v1/speech` with `client`), so a cut-in reaches it.
+        var client: String?
         var version = 0
         /// Where the voice actually stopped, recorded when a listener cut the
         /// job off part-way through a sentence. Absent for every other way a
@@ -167,6 +170,8 @@ actor SpeechJobManager {
     /// observes the settled value at method exit — never the transient nil that
     /// `finishedSentence`→`pump` passes through between a job's sentences.
     private func refreshActivity() {
+        let client = current.flatMap { jobs[$0]?.client }
+        Self.speakingClient.withLock { $0 = client }
         let active = current != nil
         guard active != speechActive else { return }
         speechActive = active
@@ -177,15 +182,19 @@ actor SpeechJobManager {
         enqueue(parts: [Part(text: text, voice: voice)], local: local)
     }
 
-    func enqueue(parts: [Part], local: Bool = false) -> Result? {
+    /// The hands-free consumer whose job is playing now, if it named one: read
+    /// off the actor by hands-free, which sends a cut-in to it.
+    nonisolated static let speakingClient = OSAllocatedUnfairLock<String?>(initialState: nil)
+
+    func enqueue(parts: [Part], local: Bool = false, client: String? = nil) -> Result? {
         guard !muted else { return Result(id: "", state: .cancelledByClient, playbackState: nil, characterOffset: 0, error: "speech_muted", version: 0) }
         let segments = Self.segments(parts)
         guard !segments.isEmpty else { return Result(id: "", state: .synthesisFailed, playbackState: nil, characterOffset: 0, error: "empty_text", version: 0) }
         let id = "sp_" + UUID().uuidString.lowercased()
-        jobs[id] = Job(id: id, segments: segments, local: local)
+        jobs[id] = Job(id: id, segments: segments, local: local, client: client)
         let chars = parts.reduce(0) { $0 + $1.text.count } + Part.separator.count * max(0, parts.count - 1)
         let voices = parts.map(\.voice).joined(separator: ",")
-        Log.log("speech job \(id): accepted \(chars) chars in \(parts.count) part(s) as \(segments.count) sentence(s), voice=\(voices)")
+        Log.log("speech job \(id): accepted \(chars) chars in \(parts.count) part(s) as \(segments.count) sentence(s), voice=\(voices)\(client.map { ", for \($0)" } ?? "")")
         order.append(id); pump()
         return jobs[id].map(result)
     }

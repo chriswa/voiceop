@@ -465,6 +465,22 @@ actor SpeechJobManager {
         guard current == id, let job = jobs[id], !terminal(job.state) else { return }
         Log.log("speech job \(id): sentence \(job.next + 1)/\(job.segments.count) is audible")
         update(id) { $0.playbackState = .speaking }
+        // A consumer that has spoken to the user for a second, uncut, has their attention (hands-free).
+        if job.next == 0, let client = job.client {
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.heardFor)
+                guard let self, await self.stillSpeaking(id) else { return }
+                HandsFreeService.shared.spokeToUser(client)
+            }
+        }
+    }
+
+    /// How long a consumer's speech plays, uncut, before the user's attention goes to it.
+    static let heardFor: Duration = .seconds(1)
+
+    private func stillSpeaking(_ id: String) -> Bool {
+        guard let job = jobs[id] else { return false }
+        return !terminal(job.state)
     }
     private func finishedSentence(id: String, outcome: SentenceOutcome) {
         defer { refreshActivity() }

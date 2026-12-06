@@ -347,6 +347,17 @@ final class HandsFreeService: @unchecked Sendable {
         follow(focus, why: "\(client) said so", except: nil)
     }
 
+    /// A consumer's speech has played to the user for a while, uncut (`SpeechJobManager.heardFor`):
+    /// while always listening, the user's attention goes to it, as if they had addressed it —
+    /// their next words without a name answer it. Not Operator, which never holds attention.
+    func spokeToUser(_ client: String) {
+        queue.async { [self] in
+            guard client != OperatorAgent.name, clients[client] != nil,
+                  let focus = engines.first?.focus, focus != client else { return }
+            follow(client, why: "\(client) spoke to the user", except: nil)
+        }
+    }
+
     /// Every source follows the user's attention, which is theirs, not a source's.
     private func follow(_ focus: String?, why: String, except source: HandsFreeEngine?) {
         for engine in engines where engine !== source { engine.setFocus(focus, why: why) }

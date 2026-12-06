@@ -989,7 +989,10 @@ dictation was under way: it is history, not the user talking now.
   dictation, and go to it — except words that begin with another consumer's
   word or alias, which go to that one, and the focus follows it: the next
   words without a name go to whoever was last spoken to by name (2026-12-06;
-  not Operator, which answers and leaves it). A session starts here, always listening to the client that
+  not Operator, which answers and leaves it). It also goes to a consumer whose
+  speech (`POST /v1/speech` with `client`) has played for a second without
+  being cut off (`SpeechJobManager.heardFor`, `HandsFreeService.spokeToUser`):
+  the next words answer whoever last spoke or was spoken to. A session starts here, always listening to the client that
   turned it on.
 - **Split attention** (no focus): only words that begin with a consumer's word
   or alias go anywhere, each to its consumer, and the next words need one

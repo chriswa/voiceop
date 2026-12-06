@@ -96,6 +96,16 @@ final class HandsFreeService: @unchecked Sendable {
     /// When the cue Voice Operator is playing for the Mac's microphone ends: not listened through, like a client's sound.
     private var macCueEnds: Date?
 
+    /// Hands-free turns itself off after this long with nothing said to any consumer — in split
+    /// attention, speech without a consumer's word doesn't count (2026-12-06).
+    static let idleLimit: TimeInterval = 10 * 60
+    /// When each source last carried words to a consumer (or was turned on), by session key.
+    private var lastHeard: [String: Date] = [:]
+    /// The Mac's microphone was turned off for idleness: clients shouldn't turn it straight back on
+    /// by themselves (`/v1/status` `idleOff`); an explicit `start` clears it.
+    private var idleOff = false
+    private var idleTimer: DispatchSourceTimer?
+
     /// Voice Operator's own consumer, "Operator" (`OperatorAgent`).
     private let operatorAgent = OperatorAgent()
 
@@ -177,6 +187,11 @@ final class HandsFreeService: @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 30, repeating: 30)
+        timer.setEventHandler { [weak self] in self?.dropIdleSessions() }
+        timer.resume()
+        idleTimer = timer
         // Operator answers on the Mac's speakers, which service mode never plays on.
         if !ServiceMode.isService {
             queue.async { [self] in
@@ -247,7 +262,7 @@ final class HandsFreeService: @unchecked Sendable {
             let focus = mac?.engine.focus ?? streams.values.first?.engine.focus
             return ["clients": clients.keys.sorted(), "sessions": sessions, "focus": focus.map { $0 as Any } ?? NSNull(),
                     "echoExperiment": host.echoExperiment,
-                    "macRoute": host.route.rawValue]
+                    "macRoute": host.route.rawValue, "idleOff": idleOff]
         }
     }
 
@@ -542,6 +557,8 @@ final class HandsFreeService: @unchecked Sendable {
         engine.sourceState = { [weak self] in self?.macState() ?? .init() }
         mac = MacSource(engine: engine)
         registered.connection.send(["type": "session", "source": "mac"])
+        idleOff = false
+        lastHeard["mac"] = Date()
         Log.log("hands-free: \(client) turned it on, on the Mac's microphone")
         let queue = self.queue
         setMicrophoneListener?({ [weak self, weak engine] data, hostTime in
@@ -700,6 +717,7 @@ final class HandsFreeService: @unchecked Sendable {
         connection.session = created
         created.connection = connection
         connection.send(["type": "session", "source": "stream", "session": id])
+        lastHeard[id] = Date()
         Log.log("hands-free: \(client) turned it on, streaming from \(connection.device)")
         engine.sourceStarted()
         sendSetup(created)
@@ -874,7 +892,11 @@ final class HandsFreeService: @unchecked Sendable {
                 return WorkItemTimer(item: item)
             },
             now: { Date().timeIntervalSince1970 * 1000 },
-            emit: emit,
+            emit: { [weak self] outgoing in
+                // Words that reached a consumer keep hands-free on (`idleLimit`).
+                if case .transcript(let text, _, _, _, _, _, _) = outgoing.event, !text.isEmpty { self?.lastHeard[sessionKey] = Date() }
+                emit(outgoing)
+            },
             record: { kind, detail in
                 var detail = detail
                 detail["source"] = sessionKey
@@ -899,6 +921,25 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: no speech detector in the bundle — using loudness, which hears music as speech")
         }
         return engine
+    }
+
+    /// Turn off any hands-free source that has carried nothing to a consumer for `idleLimit`,
+    /// unless it is taking words down right now.
+    private func dropIdleSessions() {
+        let now = Date()
+        let busy = busyLock.withLock { busySessions }
+        func stale(_ key: String) -> Bool {
+            !busy.contains(key) && now.timeIntervalSince(lastHeard[key] ?? now) > Self.idleLimit
+        }
+        if let mac, stale("mac") {
+            Log.log("hands-free: nothing said to anyone for \(Int(Self.idleLimit / 60)) minutes: off on the Mac's microphone")
+            idleOff = true
+            stopMac(mac.engine.owner, why: "idle")
+        }
+        for session in Array(streams.values) where stale(session.id) {
+            Log.log("hands-free: nothing said to anyone for \(Int(Self.idleLimit / 60)) minutes: off on \(session.device)")
+            end(session, why: "idle")
+        }
     }
 
     private func setBusy(_ key: String, _ busy: Bool) {

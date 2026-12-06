@@ -54,12 +54,29 @@ enum HandsFreePhrases {
     }
 
     /// The consumer the words are addressed to, if any: the one whose trigger
-    /// word or alias they begin with — the first word only: "Control, what's
-    /// Kevin doing" counts; "under control" and "controller" do not.
+    /// word or alias they begin with — the first word only, or the second after
+    /// a greeting (`leadIns`): "Control, what's Kevin doing" and "Hey Control"
+    /// count; "under control" and "controller" do not.
     /// `consumers`: each consumer's words, by name.
     static func addressee(of heard: String, among consumers: [String: [String]]) -> String? {
-        guard let first = spokenWords(heard).first else { return nil }
-        return consumers.keys.sorted().first { isWord(first, of: consumers[$0] ?? []) }
+        let spoken = spokenWords(heard)
+        guard let first = spoken.first else { return nil }
+        if let found = consumers.keys.sorted().first(where: { isWord(first, of: consumers[$0] ?? []) }) { return found }
+        // "Hey Control, …": a greeting first is passed over (2026-12-06).
+        guard leadIns.contains(first), spoken.count > 1 else { return nil }
+        return consumers.keys.sorted().first { isWord(spoken[1], of: consumers[$0] ?? []) }
+    }
+
+    /// Words said before a consumer's word that do not stop it counting as the first: "Hey Control".
+    static let leadIns: Set<String> = ["hey", "hi", "okay", "ok"]
+
+    /// How many leading words of `spoken` address one of `words`: 1 for the word itself, 2 for a
+    /// lead-in then the word ("hey control"), 0 when it is not addressed to them.
+    static func addressingWords(_ spoken: [String], words: [String]) -> Int {
+        guard let first = spoken.first else { return 0 }
+        if isWord(first, of: words) { return 1 }
+        if leadIns.contains(first), spoken.count > 1, isWord(spoken[1], of: words) { return 2 }
+        return 0
     }
 
     /// `text` with a leading word of `words` taken off, with the punctuation
@@ -67,15 +84,18 @@ enum HandsFreePhrases {
     /// was when it does not begin with one. Empty when the word was all of it.
     static func body(_ text: String, words: [String]) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = spokenWords(trimmed).first, isWord(first, of: words) else { return trimmed }
-        // Past the first word as written, then any separators after it.
+        let count = addressingWords(spokenWords(trimmed), words: words)
+        guard count > 0 else { return trimmed }
+        // Past the addressing words as written, then any separators after them.
         let scalars = Array(trimmed.unicodeScalars)
         let isWordScalar = { (s: Unicode.Scalar) in
             CharacterSet.letters.contains(s) || CharacterSet.decimalDigits.contains(s) || s == "'" || s == "\u{2019}" || s == "-"
         }
         var i = 0
-        while i < scalars.count, !isWordScalar(scalars[i]) { i += 1 }
-        while i < scalars.count, isWordScalar(scalars[i]) { i += 1 }
+        for _ in 0..<count {
+            while i < scalars.count, !isWordScalar(scalars[i]) { i += 1 }
+            while i < scalars.count, isWordScalar(scalars[i]) { i += 1 }
+        }
         while i < scalars.count, !isWordScalar(scalars[i]) { i += 1 }
         var rest = String.UnicodeScalarView()
         rest.append(contentsOf: scalars[i...])

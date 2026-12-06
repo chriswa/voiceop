@@ -108,4 +108,15 @@ final class HandsFreePhrasesTests: XCTestCase {
             XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
         }
     }
+
+    func testAGreetingBeforeTheWordStillAddressesIt() {
+        let consumers = ["spaceterm": ["control"], "juniper": ["juniper"]]
+        XCTAssertEqual(HandsFreePhrases.addressee(of: "Hey Control, is it done?", among: consumers), "spaceterm")
+        XCTAssertEqual(HandsFreePhrases.addressee(of: "Okay Juniper", among: consumers), "juniper")
+        XCTAssertNil(HandsFreePhrases.addressee(of: "Hey there Control", among: consumers))
+        XCTAssertNil(HandsFreePhrases.addressee(of: "Hey", among: consumers))
+        XCTAssertEqual(HandsFreePhrases.body("Hey Control, is it done?", words: ["control"]), "is it done?")
+        XCTAssertEqual(HandsFreePhrases.body("Hey, what's up?", words: ["control"]), "Hey, what's up?")
+        XCTAssertEqual(HandsFreePhrases.command("Hey Control, stop talking.", words: ["control"]), .quiet)
+    }
 }

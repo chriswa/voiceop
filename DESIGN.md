@@ -987,6 +987,9 @@ dictation was under way: it is history, not the user talking now.
   or alias go anywhere, each to its consumer, and the next words need one
   again. Everything else is ignored, silently: no alarm, no deciding beep.
 
+"Begins with" allows a greeting first (`HandsFreePhrases.leadIns`: "hey",
+"hi", "okay", "ok"): "Hey Control, …" is for Control, and its `body` drops both.
+
 Nothing moves it on a clock or a count. In split attention a trigger word alone
 does not either. Otherwise only a command (`HandsFreePhrases.Command`), acted
 on the moment the words are transcribed, or a client's `attention` moves it. Commands count only as the whole utterance, with or

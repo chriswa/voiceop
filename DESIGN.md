@@ -1047,7 +1047,10 @@ mode), `OperatorAgent`, with the trigger word "operator" and a male voice from
 to a connection. "Operator, list agents" (or "who's here") is answered at once
 with the other consumers' names and no model, and "Operator, who has my
 attention?" names the consumer always listened to (or says nobody, in split
-attention). Speaking to it never moves the attention. Anything else said to it goes to
+attention). "Operator, stop listening" (also "turn off hands-free", "hands-free
+off", "go to sleep") turns hands-free off on every source, `session-ended
+{why: "user"}`, and sets `idleOff` as idling does, so clients leave it off until
+asked; plain "stop listening" is still split attention. Speaking to it never moves the attention. Anything else said to it goes to
 Haiku through `claude-print-daemon` (`ClaudeSummarizer.askHaiku`, tag
 `voiceop-operator`) with every consumer's `description`, and the answer — a
 sentence or two — is spoken. Its speech is tagged as `operator`, so a cut-in

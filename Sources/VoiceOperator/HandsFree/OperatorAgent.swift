@@ -20,6 +20,8 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     var agents: () -> [(name: String, description: String?)] = { [] }
     /// The spoken name of the consumer the user is always listening to; nil in split attention.
     var attention: () -> String? = { nil }
+    /// Turns hands-free off on every source (set by `HandsFreeService`, run on its queue).
+    var turnOffHandsFree: () -> Void = {}
     /// The voice `HandsFreeVoices` gave it.
     var voice = KokoroSynthesizer.defaultVoiceID
     private let job = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -29,11 +31,18 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     func send(_ message: [String: Any]) {
         switch message["type"] as? String {
         case "transcript":
+            let body = (message["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            // "Operator, stop listening" (said to Operator by name) turns hands-free off altogether;
+            // plain "stop listening" stays what it was, split attention.
+            if Self.turnsHandsFreeOff(body, command: message["command"] as? String, addressed: message["trigger"] is String) {
+                speak("Hands-free off.")
+                turnOffHandsFree()
+                return
+            }
             if let command = message["command"] as? String {
                 if command == "quiet" { stop(heardUntil: nil) }
                 return
             }
-            let body = (message["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             answer(body, agents: agents(), attention: attention())
         case "cut-in":
             stop(heardUntil: (message["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
@@ -53,6 +62,16 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
             let reply = await ClaudeSummarizer.askHaiku(prompt, tag: "voiceop-operator")
             self?.speak(reply ?? "Sorry, I couldn't get an answer just now.")
         }
+    }
+
+    /// "Operator, stop listening", "Operator, turn off hands-free", "Operator, hands-free off",
+    /// "Operator, go to sleep": hands-free off — only when Operator is addressed by name.
+    static func turnsHandsFreeOff(_ body: String, command: String?, addressed: Bool) -> Bool {
+        guard addressed else { return false }
+        if command == "stop-listening" { return true }
+        let q = body.lowercased().replacingOccurrences(of: "-", with: " ")
+        return q.contains("hands free off") || q.contains("turn off hands free") || q.contains("stop hands free")
+            || q.contains("go to sleep")
     }
 
     /// What needs no model: listing who is here, and who has the user's attention.

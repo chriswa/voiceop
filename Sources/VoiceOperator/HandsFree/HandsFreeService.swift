@@ -200,6 +200,7 @@ final class HandsFreeService: @unchecked Sendable {
                     return clients.values.filter { $0.name != OperatorAgent.name }.sorted { $0.name < $1.name }
                         .map { (name: $0.words[0].capitalized, description: $0.description) }
                 }
+                operatorAgent.turnOffHandsFree = { [weak self] in self?.turnOffByUser() }
                 operatorAgent.attention = { [weak self] in
                     guard let self, let focus = engines.first?.focus else { return nil }
                     return clients[focus]?.words.first?.capitalized ?? focus
@@ -921,6 +922,19 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: no speech detector in the bundle — using loudness, which hears music as speech")
         }
         return engine
+    }
+
+    /// The user said "Operator, stop listening": every source off, and (as after idling) clients
+    /// don't turn the Mac's microphone back on by themselves. The words just said finish first.
+    private func turnOffByUser() {
+        queue.asyncAfter(deadline: .now() + 1.5) { [self] in
+            Log.log("hands-free: the user turned it off (\"Operator, stop listening\")")
+            if let mac {
+                idleOff = true
+                stopMac(mac.engine.owner, why: "user")
+            }
+            for session in Array(streams.values) { end(session, why: "user") }
+        }
     }
 
     /// Turn off any hands-free source that has carried nothing to a consumer for `idleLimit`,

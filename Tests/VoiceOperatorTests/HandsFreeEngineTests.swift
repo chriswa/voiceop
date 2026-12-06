@@ -1079,6 +1079,15 @@ final class OperatorAgentTests: XCTestCase {
                        "Nobody. Start with a name, or say always listening.")
     }
 
+    func testOnlyOperatorByNameTurnsHandsFreeOff() {
+        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: true))
+        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("turn off hands-free", command: nil, addressed: true))
+        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("Go to sleep.", command: nil, addressed: true))
+        XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: false),
+                       "plain 'stop listening' is split attention")
+        XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("list agents", command: nil, addressed: true))
+    }
+
     func testThePromptCarriesEveryDescription() {
         let prompt = OperatorAgent.prompt("what's Juniper doing?", agents: [("Juniper", "A2UI decision cards"), ("Desmond", nil)])
         XCTAssertTrue(prompt.contains("- Juniper: A2UI decision cards"))

@@ -956,6 +956,7 @@ hands-free:
 | `{"type":"stop"}` | Off, wherever the client turned it on. A dictation under way is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out, then `session-ended {why:"off"}`. Nothing heard after the `stop` is dictated; a transcription that takes over 10 s is dropped. |
 | `{"type":"playing","on":bool}` | The client is playing sound of its own on the Mac (a cue): not listened through, plus a tail. |
 | `{"type":"describe","description":"…"}` | Replace the consumer's `description`, when what it is for changes. |
+| `{"type":"cues","to":"client"\|"mac"}` | While this client has the Mac's microphone, who plays its cues: the client (`cue` messages, as before — Spaceterm when a phone holds its audio) or Voice Operator (the default). Lasts as long as the connection; `start` may carry `"cues"` too. |
 | `{"type":"attention","listening":"always"\|"split"}` | Move the user's attention, on every source (see "Attention" below): always listening to this client, or split attention. No cue: for what the user did elsewhere, such as typing "stop talking". |
 
 **Stream connection** — a device's audio, for a client already registered:
@@ -981,7 +982,7 @@ dictation was under way: it is history, not the user talking now.
   dictation, and go to it — except words that begin with another consumer's
   word or alias, which go to that one, and the focus follows it: the next
   words without a name go to whoever was last spoken to by name (2026-12-06;
-  Operator too). A session starts here, always listening to the client that
+  not Operator, which answers and leaves it). A session starts here, always listening to the client that
   turned it on.
 - **Split attention** (no focus): only words that begin with a consumer's word
   or alias go anywhere, each to its consumer, and the next words need one
@@ -1020,7 +1021,7 @@ connection:
 | `session-ended {why}` | Off: `off`, `replaced`, `lost`, `restarting` (Voice Operator is quitting — a client may keep hands-free on and start it again when it is back), `unsupported_audio`. |
 | `state {phase, conversation, checking, focus, standingAside}` | `phase`: `off`, `listening`, `hearing` (the user is being dictated — hold your own voice), `sending`. `focus`: the client the user is always listening to, null in split attention; `conversation`: always listening. `standingAside`: while `listening`, why it is not listening to the microphone just now (see "When it does not listen"): `speech` (our own voice is playing where the microphone hears it — Voice Operator on the Mac's speakers, the client's voice on a device without echo cancellation — and its tail), `sound` (the client's other sound, a cue), `dictation` (a Fn dictation has the Mac's microphone); null otherwise. Sent on change. |
 | `gauge {quietSince, patienceMs, mini, miniPeak, miniThreshold}` | While dictating: the quiet since `quietSince` (wall ms; null while they talk) ends it at `patienceMs`. `mini` is turn-1-mini's latest answer and `miniPeak` its highest since the pause began (null while they talk), against `miniThreshold` (0.5 on trial; the model card's points are 0.06–0.17): it ends the dictation, 0.5 s after it first reaches the threshold in a silence unless speech comes back first. Data points, sent on change — animate between them. |
-| `cue {name, haptic?}` | `ready`, `dictationStart` (tap), `alwaysListening` (double) and `splitAttention` (triple) — one of the two as each utterance's words are transcribed, for the mode the user is now in — and `error`. The source's owner decides how each sounds or feels. |
+| `cue {name, haptic?}` | `ready`, `dictationStart` (tap), `alwaysListening` (double) and `splitAttention` (triple) — one of the two as each utterance's words are transcribed, for the mode the user is now in — and `error`. The source's owner decides how each sounds or feels — except on the Mac's microphone, where Voice Operator plays them itself (`SoundEffect.handsFree…`, Spaceterm's phone tones; 2026-12-06) and does not send them, unless the owner asked for them with `cues`. |
 | `duck {on}` | Turn the client's voice down (someone is talking over it) or back up. |
 | `not-trigger {heard, throughEcho, echo}` | Speech that needed the trigger word did not start with it: what Apple's model heard, for a client that shows it (Spaceterm ignores it). `throughEcho`: heard while our own voice played, so most likely that voice; `echo`: it matched what that voice just said. Speech like it is otherwise ignored. |
 | `cut-in {msAgo, at}` | The user cut the client's voice off: they began `msAgo` ms ago (`at`, wall ms), which is as far as they heard it. On the Mac it goes to the consumer whose speech was playing (`POST /v1/speech` with `client`), else the source's owner; that consumer's `transcript` carries `interrupted`. |
@@ -1034,7 +1035,9 @@ Voice Operator registers a consumer of its own at launch (not in service
 mode), `OperatorAgent`, with the trigger word "operator" and a male voice from
 `HandsFreeVoices`. It is in-process: the service hands it what it would write
 to a connection. "Operator, list agents" (or "who's here") is answered at once
-with the other consumers' names and no model. Anything else said to it goes to
+with the other consumers' names and no model, and "Operator, who has my
+attention?" names the consumer always listened to (or says nobody, in split
+attention). Speaking to it never moves the attention. Anything else said to it goes to
 Haiku through `claude-print-daemon` (`ClaudeSummarizer.askHaiku`, tag
 `voiceop-operator`) with every consumer's `description`, and the answer — a
 sentence or two — is spoken. Its speech is tagged as `operator`, so a cut-in

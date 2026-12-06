@@ -88,7 +88,13 @@ final class HandsFreeService: @unchecked Sendable {
         let connection: HandsFreeClientLink
         /// What it is for, in its own words (`hello` / `describe`): for Operator to tell the user.
         var description: String?
+        /// While it owns the Mac's microphone, its cues go to it to play (`cues {to: "client"}`, as
+        /// Spaceterm wants when a phone holds the audio); otherwise Voice Operator plays them itself.
+        var cuesToSelf = false
     }
+
+    /// When the cue Voice Operator is playing for the Mac's microphone ends: not listened through, like a client's sound.
+    private var macCueEnds: Date?
 
     /// Voice Operator's own consumer, "Operator" (`OperatorAgent`).
     private let operatorAgent = OperatorAgent()
@@ -178,6 +184,10 @@ final class HandsFreeService: @unchecked Sendable {
                     guard let self else { return [] }
                     return clients.values.filter { $0.name != OperatorAgent.name }.sorted { $0.name < $1.name }
                         .map { (name: $0.words[0].capitalized, description: $0.description) }
+                }
+                operatorAgent.attention = { [weak self] in
+                    guard let self, let focus = engines.first?.focus else { return nil }
+                    return clients[focus]?.words.first?.capitalized ?? focus
                 }
                 if register(OperatorAgent.name, trigger: OperatorAgent.name, aliases: nil, link: operatorAgent) == nil {
                     operatorAgent.voice = HandsFreeVoices.shared.assign(OperatorAgent.name, kind: "male") ?? operatorAgent.voice
@@ -272,7 +282,11 @@ final class HandsFreeService: @unchecked Sendable {
                 connection.send(["type": "error", "error": "unknown_source"])
                 return
             }
+            if let cues = message["cues"] as? String { clients[connection.client]?.cuesToSelf = cues == "client" }
             startMac(connection.client)
+        case (.control, "cues"):
+            // Where the Mac's microphone's cues play, while this client owns it: "client" or "mac".
+            clients[connection.client]?.cuesToSelf = message["to"] as? String == "client"
         case (.control, "stop"):
             stopClient(connection.client, why: "off", finishing: true)
         case (.control, "attention"):
@@ -566,8 +580,25 @@ final class HandsFreeService: @unchecked Sendable {
             }
         } else if let playing = clients.values.first(where: { $0.connection.isPlaying(tailMs: Self.playbackTailMs) }) {
             state.deaf = .init(why: "\(playing.name) playing", cause: .sound)
+        } else if let ends = macCueEnds, Date().timeIntervalSince(ends) * 1000 < Self.playbackTailMs {
+            state.deaf = .init(why: "Voice Operator's cue", cause: .sound)
         }
         return state
+    }
+
+    /// The Mac's microphone's cues, played here (2026-12-06): every consumer hears the same
+    /// tones, and a consumer that plays them elsewhere asks for them (`cuesToSelf`).
+    private func playMacCue(_ cue: HandsFreeEngine.Cue) {
+        let effect: SoundEffect
+        switch cue {
+        case .ready: effect = .handsFreeReady
+        case .dictationStart: effect = .handsFreeDictationStart
+        case .alwaysListening: effect = .handsFreeAlwaysListening
+        case .splitAttention: effect = .handsFreeSplitAttention
+        case .error: effect = .captureFailed
+        }
+        macCueEnds = Date().addingTimeInterval(effect.duration)
+        DispatchQueue.main.async { effect.play() }
     }
 
     /// The Mac's microphone as hands-free hears it: through the echo canceller
@@ -606,6 +637,10 @@ final class HandsFreeService: @unchecked Sendable {
 
     private func deliverMac(_ outgoing: HandsFreeEngine.Outgoing) {
         guard let owner = mac?.engine.owner else { return }
+        if case .cue(let cue) = outgoing.event, outgoing.client == nil, clients[owner]?.cuesToSelf != true {
+            playMacCue(cue)
+            return
+        }
         clients[outgoing.client ?? owner]?.connection.send(Self.wire(outgoing.event))
         if case .state(let phase, let conversation, _, _, _) = outgoing.event {
             setBusy("mac", phase == .hearing || phase == .sending)

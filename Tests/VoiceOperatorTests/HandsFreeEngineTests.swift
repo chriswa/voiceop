@@ -936,6 +936,14 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.transcripts.last?.client, "home", "everything else to the focus")
     }
 
+    func testSpeakingToOperatorLeavesTheFocusWhereItWas() {
+        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Operator, list agents" }; $0.transcript = "Operator, list agents." }
+        h.engine.addClient(OperatorAgent.name, words: ["operator"])
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.map(\.client), [OperatorAgent.name])
+        XCTAssertEqual(h.engine.focus, "spaceterm")
+    }
+
     func testAnotherConsumerSaidAlwaysListeningTakesTheFocus() {
         let h = harness(justTurnedOn: true) { $0.heard = { _ in "Jarvis, sidebar" }; $0.transcript = "Jarvis, sidebar." }
         h.engine.addClient("home", words: ["jarvis"])
@@ -1065,6 +1073,10 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(OperatorAgent.immediateReply("list the agents", names: []), "No agents are listening.")
         XCTAssertEqual(OperatorAgent.namesSentence(["A", "B", "C"]), "A, B and C.")
         XCTAssertNil(OperatorAgent.immediateReply("what is Juniper working on?", names: ["Juniper"]))
+        XCTAssertEqual(OperatorAgent.immediateReply("who has my attention?", names: ["Juniper"], attention: "Juniper"),
+                       "Juniper has your attention.")
+        XCTAssertEqual(OperatorAgent.immediateReply("who has my attention right now", names: [], attention: nil),
+                       "Nobody. Start with a name, or say always listening.")
     }
 
     func testThePromptCarriesEveryDescription() {

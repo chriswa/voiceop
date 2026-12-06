@@ -782,8 +782,9 @@ final class HandsFreeEngine: @unchecked Sendable {
         case .stopListening: changeFocus(nil, why: "\"stop listening\"")
         case .quiet: changeFocus(nil, why: "a quiet phrase")
         case nil:
-            // Always listening follows whoever the user last spoke to by name (Operator included).
-            if addressed, focus != nil, focus != utterance.client {
+            // Always listening follows whoever the user last spoke to by name — but not Operator,
+            // which answers and leaves the conversation where it was.
+            if addressed, focus != nil, focus != utterance.client, utterance.client != OperatorAgent.name {
                 changeFocus(utterance.client, why: "spoken to by name")
             }
         }

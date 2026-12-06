@@ -18,6 +18,8 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
 
     /// The other consumers, by spoken name, and what each said it is for. Read on the service's queue.
     var agents: () -> [(name: String, description: String?)] = { [] }
+    /// The spoken name of the consumer the user is always listening to; nil in split attention.
+    var attention: () -> String? = { nil }
     /// The voice `HandsFreeVoices` gave it.
     var voice = KokoroSynthesizer.defaultVoiceID
     private let job = OSAllocatedUnfairLock<String?>(initialState: nil)
@@ -32,7 +34,7 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
                 return
             }
             let body = (message["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            answer(body, agents: agents())
+            answer(body, agents: agents(), attention: attention())
         case "cut-in":
             stop(heardUntil: (message["at"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) })
         default:
@@ -40,9 +42,9 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
     }
 
-    private func answer(_ question: String, agents: [(name: String, description: String?)]) {
+    private func answer(_ question: String, agents: [(name: String, description: String?)], attention: String?) {
         if question.isEmpty { speak("Yes?"); return }
-        if let reply = Self.immediateReply(question, names: agents.map(\.name)) {
+        if let reply = Self.immediateReply(question, names: agents.map(\.name), attention: attention) {
             speak(reply)
             return
         }
@@ -53,9 +55,13 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
     }
 
-    /// What needs no model: listing who is here.
-    static func immediateReply(_ question: String, names: [String]) -> String? {
+    /// What needs no model: listing who is here, and who has the user's attention.
+    static func immediateReply(_ question: String, names: [String], attention: String? = nil) -> String? {
         let q = question.lowercased()
+        if q.contains("attention") || q.contains("who am i talking to") || q.contains("who's listening to me") {
+            return attention.map { "\($0) has your attention." }
+                ?? "Nobody. Start with a name, or say always listening."
+        }
         let listing = (q.contains("list") && q.contains("agent")) || q.contains("who's here") || q.contains("who is here")
             || q.contains("who's listening") || q.contains("who is listening")
         guard listing else { return nil }

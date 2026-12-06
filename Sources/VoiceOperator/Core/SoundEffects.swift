@@ -34,6 +34,10 @@ enum SoundEffect: CaseIterable {
     case narrationUnmuted           // narration unmuted — low ascending slide
     case restarting                 // the app is about to relaunch itself
     case launched                   // the app has come up — the restart cue, reversed
+    case handsFreeReady             // hands-free on the Mac's microphone is listening
+    case handsFreeDictationStart    // hands-free began taking words down
+    case handsFreeAlwaysListening   // words taken down; the next need no name
+    case handsFreeSplitAttention    // words taken down; the next need a name
 
     /// Global playback-speed multiplier for every cue. This lives with the
     /// cue definitions, rather than on the main-actor SoundBank, because the
@@ -118,6 +122,14 @@ enum SoundEffect: CaseIterable {
         case .launched:
             let falling = SoundEffect.restarting.segments
             return zip(falling.reversed(), falling).map { (freq: $0.freq, dur: $1.dur) }
+        // Hands-free's cues, the same tones Spaceterm's phone plays for them
+        // (~/spaceterm/src/mobile/cues.ts): ready — three steps up; taking words
+        // down — two notes up; always listening — two notes down; split
+        // attention — G5 twice, then up to C6.
+        case .handsFreeReady: return [(440, 0.08), (0, 0.03), (659, 0.08), (0, 0.03), (880, 0.18)]
+        case .handsFreeDictationStart: return [(659, 0.08), (0, 0.03), (988, 0.12)]
+        case .handsFreeAlwaysListening: return [(988, 0.08), (0, 0.03), (659, 0.12)]
+        case .handsFreeSplitAttention: return [(784, 0.06), (0, 0.05), (784, 0.06), (0, 0.05), (1047, 0.20)]
         }
     }
 
@@ -171,6 +183,10 @@ enum SoundEffect: CaseIterable {
         case .narrationUnmuted:         return "Narration unmuted"
         case .restarting:               return "Restarting"
         case .launched:                 return "Launched"
+        case .handsFreeReady:           return "Hands-free ready"
+        case .handsFreeDictationStart:  return "Hands-free taking words down"
+        case .handsFreeAlwaysListening: return "Hands-free: always listening"
+        case .handsFreeSplitAttention:  return "Hands-free: split attention"
         }
     }
 }

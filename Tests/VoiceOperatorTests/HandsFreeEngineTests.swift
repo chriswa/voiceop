@@ -1042,6 +1042,8 @@ final class HandsFreeVoicesTests: XCTestCase {
         }
         XCTAssertNotNil(voices.assign("one-too-many", kind: "female"), "reuses once all are taken")
         XCTAssertNil(voices.assign("x", kind: "robot"))
+        XCTAssertEqual(voices.assign("agent1", kind: "bf_lily"), "bf_lily", "a voice asked for by name is given")
+        XCTAssertNil(voices.assign("x", kind: "zz_nobody"))
         voices.release("agent0")
         XCTAssertNil(voices.voice(for: "agent0"))
     }
@@ -1053,5 +1055,22 @@ final class HandsFreeVoicesTests: XCTestCase {
         XCTAssertEqual(SpeechHTTPService.speakingClient(body), "juniper")
         let named = try SpeechRequestBody.parts(from: Data(#"{"text":"Hi.","voice":"am_adam"}"#.utf8), defaultVoice: "bf_emma").get()
         XCTAssertEqual(named.map(\.voice), ["am_adam"])
+    }
+}
+
+final class OperatorAgentTests: XCTestCase {
+    func testListingAgentsNeedsNoModel() {
+        XCTAssertEqual(OperatorAgent.immediateReply("list agents", names: ["Juniper", "Desmond"]), "Juniper and Desmond.")
+        XCTAssertEqual(OperatorAgent.immediateReply("Who's here?", names: ["Juniper"]), "Just Juniper.")
+        XCTAssertEqual(OperatorAgent.immediateReply("list the agents", names: []), "No agents are listening.")
+        XCTAssertEqual(OperatorAgent.namesSentence(["A", "B", "C"]), "A, B and C.")
+        XCTAssertNil(OperatorAgent.immediateReply("what is Juniper working on?", names: ["Juniper"]))
+    }
+
+    func testThePromptCarriesEveryDescription() {
+        let prompt = OperatorAgent.prompt("what's Juniper doing?", agents: [("Juniper", "A2UI decision cards"), ("Desmond", nil)])
+        XCTAssertTrue(prompt.contains("- Juniper: A2UI decision cards"))
+        XCTAssertTrue(prompt.contains("- Desmond: (no description)"))
+        XCTAssertTrue(prompt.hasSuffix("The user said to you: what's Juniper doing?"))
     }
 }

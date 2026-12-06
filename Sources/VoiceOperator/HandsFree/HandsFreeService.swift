@@ -86,7 +86,12 @@ final class HandsFreeService: @unchecked Sendable {
         /// The trigger word, then its aliases: lowercased, one word each.
         let words: [String]
         let connection: HandsFreeClientLink
+        /// What it is for, in its own words (`hello` / `describe`): for Operator to tell the user.
+        var description: String?
     }
+
+    /// Voice Operator's own consumer, "Operator" (`OperatorAgent`).
+    private let operatorAgent = OperatorAgent()
 
     // MARK: - Host state
 
@@ -166,6 +171,19 @@ final class HandsFreeService: @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
+        // Operator answers on the Mac's speakers, which service mode never plays on.
+        if !ServiceMode.isService {
+            queue.async { [self] in
+                operatorAgent.agents = { [weak self] in
+                    guard let self else { return [] }
+                    return clients.values.filter { $0.name != OperatorAgent.name }.sorted { $0.name < $1.name }
+                        .map { (name: $0.words[0].capitalized, description: $0.description) }
+                }
+                if register(OperatorAgent.name, trigger: OperatorAgent.name, aliases: nil, link: operatorAgent) == nil {
+                    operatorAgent.voice = HandsFreeVoices.shared.assign(OperatorAgent.name, kind: "male") ?? operatorAgent.voice
+                }
+            }
+        }
         Task { [miniLoader, queue] in
             let model = await miniLoader.model()
             queue.async { [weak self] in self?.miniModel = model }
@@ -259,6 +277,8 @@ final class HandsFreeService: @unchecked Sendable {
             stopClient(connection.client, why: "off", finishing: true)
         case (.control, "attention"):
             setAttention(message, by: connection.client, reply: connection)
+        case (.control, "describe"):
+            clients[connection.client]?.description = Self.description(message)
         case (.stream, "attention"):
             setAttention(message, by: connection.client, reply: connection)
         case (.control, "playing"):
@@ -358,8 +378,8 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         let voiceKind = message["voice"] as? String
-        if let voiceKind, HandsFreeVoices.pools[voiceKind] == nil {
-            refuse("invalid_voice", "voice: \"female\" or \"male\"")
+        if let voiceKind, !HandsFreeVoices.isValid(voiceKind) {
+            refuse("invalid_voice", "voice: \"female\", \"male\", or a voice's name (GET /v1/voices)")
             return
         }
         if let refusal = register(name, trigger: message["trigger"] as? String, aliases: message["aliases"],
@@ -367,14 +387,27 @@ final class HandsFreeService: @unchecked Sendable {
             refuse(refusal.error, refusal.detail)
             return
         }
+        clients[name]?.description = Self.description(message)
         connection.role = .control
         connection.client = name
         var welcome: [String: Any] = ["type": "welcome", "protocol": Self.protocolVersion]
         if let voiceKind, let voice = HandsFreeVoices.shared.assign(name, kind: voiceKind) {
             welcome["voice"] = voice
             Log.log("hands-free: \(name) speaks as \(voice)")
+            // The user hears the new agent's name, in its voice, whether or not the agent says it.
+            if let spoken = clients[name]?.words.first?.capitalized {
+                Task { _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(spoken) here.", voice: voice)], client: name) }
+            }
         }
         connection.send(welcome)
+    }
+
+    /// A consumer's `description`: what it is for, told to the user by Operator. Not limited here —
+    /// clients are asked to keep it under about 1000 characters, and Operator summarizes.
+    private static func description(_ message: [String: Any]) -> String? {
+        guard let text = (message["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return text
     }
 
     struct Refusal: Error, Equatable {

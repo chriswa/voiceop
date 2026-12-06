@@ -23,7 +23,8 @@ reachable instance. `version` is the API generation: 2 added `/v1/status` and
 `"remote_transcription": true` for feature detection); 7 added `parts` on
 `POST /v1/speech`; 17 added speech on a device (`client` and `device` on
 `POST /v1/speech`); 22 added `client` alone on `POST /v1/speech` and `voice`
-on the hands-free `hello`.
+on the hands-free `hello`; 23 added `description` on `hello`, the
+`describe` message, and Operator.
 
 | Method | Path | Meaning |
 | --- | --- | --- |
@@ -950,10 +951,11 @@ hands-free:
 
 | Client sends | Meaning |
 | --- | --- |
-| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control","aliases":["patrol"],"voice":"female"}` | Register a consumer: its trigger word, and `aliases` (optional) it is often heard as — each one word, and each counting as the trigger word. `voice` (optional, `female` or `male`): Voice Operator picks a Kokoro voice of that kind at random, one no other connected consumer has while any is free (`HandsFreeVoices`), and names it in `welcome` (`voice`); `POST /v1/speech` with this `client` speaks in it. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `invalid_alias`, `invalid_voice`, `client_taken`, `trigger_taken` — no two consumers may share a word, trigger or alias) and the connection is closed. Registration lasts as long as the connection; while it does, the consumer listens on every source, whoever started it. |
+| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control","aliases":["patrol"],"voice":"female","description":"Building the A2UI decision-card board"}` | Register a consumer: its trigger word, and `aliases` (optional) it is often heard as — each one word, and each counting as the trigger word. `voice` (optional, `female`, `male`, or a voice's name such as `bf_lily`): for a kind, Voice Operator picks a Kokoro voice of it at random, one no other connected consumer has while any is free (`HandsFreeVoices`); a name is given as asked, so a consumer re-registering keeps its voice. `welcome` names it (`voice`); `POST /v1/speech` with this `client` speaks in it, and Voice Operator announces the consumer in it ("Juniper here."), so the user always hears what to call it. `description` (optional): what the consumer is for, for Operator to tell the user (see "Operator") — not limited, but keep it under about 1000 characters. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `invalid_alias`, `invalid_voice`, `client_taken`, `trigger_taken` — no two consumers may share a word, trigger or alias) and the connection is closed. Registration lasts as long as the connection; while it does, the consumer listens on every source, whoever started it. |
 | `{"type":"start","source":"mac"}` | Hands-free on, on the Mac's microphone. Answered with `session`. |
 | `{"type":"stop"}` | Off, wherever the client turned it on. A dictation under way is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out, then `session-ended {why:"off"}`. Nothing heard after the `stop` is dictated; a transcription that takes over 10 s is dropped. |
 | `{"type":"playing","on":bool}` | The client is playing sound of its own on the Mac (a cue): not listened through, plus a tail. |
+| `{"type":"describe","description":"…"}` | Replace the consumer's `description`, when what it is for changes. |
 | `{"type":"attention","listening":"always"\|"split"}` | Move the user's attention, on every source (see "Attention" below): always listening to this client, or split attention. No cue: for what the user did elsewhere, such as typing "stop talking". |
 
 **Stream connection** — a device's audio, for a client already registered:
@@ -1020,6 +1022,18 @@ connection:
 | `transcript {text, trigger, body, interrupted, reason, command, startedAt?, words?}` | The dictation, as said. `trigger`: the consumer's trigger word when it was addressed with it or an alias, null when said always listening without one. `body`: the words after that word — what to act on. Empty when nothing was caught; `interrupted`: it cut the client's voice off (with empty text: say you had not finished, and carry on). `command`: `always-listening`, `stop-listening` or `quiet` (see "Attention"), null for words — attention has already moved; act on `quiet` by going quiet, and take the other two as no words. `words`: `[{word, startMs, endMs}]`, the trigger word among them, in ms from the first sample of the dictation's audio; `startedAt`: that sample's wall-clock ms ("Word timings"). Absent when the provider gives no timings or audio was lost from the middle of the dictation. |
 | `setup {route, echoExperiment}` | Where the source's sound goes (`ear`, `open`, `unsure`; null until a stream says), and the echo experiment there: `off` (the checkbox is off), `standby` (on, not acting on this route), `active` (listening through our own voice when it plays). Sent as a session starts or resumes and whenever either changes. |
 | `ack {at}`, `resumed {session, at}` | Stream bookkeeping, above. |
+
+### Operator (2026-12-06)
+
+Voice Operator registers a consumer of its own at launch (not in service
+mode), `OperatorAgent`, with the trigger word "operator" and a male voice from
+`HandsFreeVoices`. It is in-process: the service hands it what it would write
+to a connection. "Operator, list agents" (or "who's here") is answered at once
+with the other consumers' names and no model. Anything else said to it goes to
+Haiku through `claude-print-daemon` (`ClaudeSummarizer.askHaiku`, tag
+`voiceop-operator`) with every consumer's `description`, and the answer — a
+sentence or two — is spoken. Its speech is tagged as `operator`, so a cut-in
+or "stop talking" stops it.
 
 ## Claude Code voice mode (retired 2026-11-28)
 

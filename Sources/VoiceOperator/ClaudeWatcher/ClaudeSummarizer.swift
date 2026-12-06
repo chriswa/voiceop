@@ -31,7 +31,8 @@ struct ClaudeSummarizer {
     /// daemon always keeps a spare process for, so the reply doesn't wait on
     /// Claude Code's startup. The instruction rides in the prompt for that reason.
     /// Returns the trimmed reply, or nil on failure.
-    private static func askHaiku(_ prompt: String, runner: CommandRunner) async -> String? {
+    static func askHaiku(_ prompt: String, tag: String = "voiceop-summarize",
+                         runner: CommandRunner = ProcessRunner()) async -> String? {
         guard let path = await userShellPATH(runner: runner) else { return nil }
 
         // `ask` reads the prompt from a file or stdin; the runner gives no stdin.
@@ -50,7 +51,7 @@ struct ClaudeSummarizer {
             result = try await withThrowingTaskGroup(of: CommandResult?.self) { group in
                 group.addTask {
                     try await runner.run("/usr/bin/env",
-                                         ["claude-print-daemon", "ask", "--tag", "voiceop-summarize",
+                                         ["claude-print-daemon", "ask", "--tag", tag,
                                           "-m", "haiku", "--no-thinking", promptFile.path],
                                          environment: ["PATH": path], logTo: nil)
                 }

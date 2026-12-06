@@ -2,7 +2,8 @@ import Foundation
 import os
 
 /// Voices given to hands-free consumers that asked for one at `hello`
-/// (`"voice": "female"` or `"male"`): a Kokoro voice of that kind picked at
+/// (`"voice": "female"`, `"male"`, or a voice by name, as `"bf_lily"`, to keep
+/// the one it had before re-registering): for a kind, a Kokoro voice picked at
 /// random, avoiding those other connected consumers already have, so two
 /// agents talking to the user do not sound alike. Kept until the consumer
 /// disconnects. `POST /v1/speech` with `client` and no `voice` speaks in it.
@@ -20,10 +21,20 @@ final class HandsFreeVoices: Sendable {
 
     private let byClient = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
 
-    /// A voice of `kind` for `client`, one nobody else has while any is free.
-    /// Nil for an unknown kind.
-    func assign(_ client: String, kind: String) -> String? {
-        guard let pool = Self.pools[kind] else { return nil }
+    /// Whether `hello`'s `voice` can be met: a kind, or one of the voices by name.
+    static func isValid(_ request: String) -> Bool {
+        pools[request] != nil || pools.values.contains { $0.contains(request) } || request == KokoroSynthesizer.defaultVoiceID
+    }
+
+    /// The voice for `client`: `request` itself when it names a voice (a consumer
+    /// re-registering asks for the one it had, whoever else has it), else one of
+    /// that kind nobody else has while any is free. Nil for anything else.
+    func assign(_ client: String, kind request: String) -> String? {
+        guard let pool = Self.pools[request] else {
+            guard Self.isValid(request) else { return nil }
+            byClient.withLock { $0[client] = request }
+            return request
+        }
         return byClient.withLock { taken in
             let inUse = Set(taken.filter { $0.key != client }.values)
             let free = pool.filter { !inUse.contains($0) }

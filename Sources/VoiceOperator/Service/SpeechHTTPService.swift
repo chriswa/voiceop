@@ -36,8 +36,9 @@ final class SpeechHTTPService: @unchecked Sendable {
     /// Claude Code voice mode — `/v1/voice-mode/…` and `voice_mode` in `/v1/status`;
     /// 22 added `client` alone on `POST /v1/speech` (a hands-free consumer
     /// speaking on the Mac: its voice, and its cut-ins) and `voice` on the
-    /// hands-free `hello`.
-    static let discoveryVersion = 22
+    /// hands-free `hello`; 23 added `description` on `hello`, the hands-free
+    /// `describe` message, and Operator (`OperatorAgent`).
+    static let discoveryVersion = 23
     private var listener: NWListener?
 
     /// What `/v1/status` reports: which build this is and what it is doing.

@@ -69,6 +69,13 @@ forgotten after the same interval, and open or finishing sessions defer a
 cooperative restart (`/v1/status` `remote_transcriptions`; restart reason
 `remote_transcription`).
 
+**Launch with a held-open headset microphone (2026-12-06).** Opening it makes
+the headset switch profile and its sound drop out, so speech waits
+(`SpeechJobManager.holdForStartup`), and the launch cue with it, until the
+output and input devices have been still for 0.6 s (at least 1.5 s after
+launch, at most 6 s; `DeviceSettleWatch`). The log's `launch: microphone …`
+line lists what changed.
+
 ### Cooperative restart
 
 A build script that kills the process can catch the user mid-sentence: the
@@ -951,7 +958,7 @@ hands-free:
 
 | Client sends | Meaning |
 | --- | --- |
-| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control","aliases":["patrol"],"voice":"female","description":"Building the A2UI decision-card board"}` | Register a consumer: its trigger word, and `aliases` (optional) it is often heard as — each one word, and each counting as the trigger word. `voice` (optional, `female`, `male`, or a voice's name such as `bf_lily`): for a kind, Voice Operator picks a Kokoro voice of it at random, one no other connected consumer has while any is free (`HandsFreeVoices`); a name is given as asked, so a consumer re-registering keeps its voice. `welcome` names it (`voice`); `POST /v1/speech` with this `client` speaks in it, and Voice Operator announces the consumer in it ("Juniper here."), so the user always hears what to call it. `description` (optional): what the consumer is for, for Operator to tell the user (see "Operator") — not limited, but keep it under about 1000 characters. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `invalid_alias`, `invalid_voice`, `client_taken`, `trigger_taken` — no two consumers may share a word, trigger or alias) and the connection is closed. Registration lasts as long as the connection; while it does, the consumer listens on every source, whoever started it. |
+| `{"type":"hello","protocol":1,"client":"spaceterm","trigger":"control","aliases":["patrol"],"voice":"female","description":"Building the A2UI decision-card board"}` | Register a consumer: its trigger word, and `aliases` (optional) it is often heard as — each one word, and each counting as the trigger word. `voice` (optional, `female`, `male`, or a voice's name such as `bf_lily`): for a kind, Voice Operator picks a Kokoro voice of it at random, one no other connected consumer has while any is free (`HandsFreeVoices`); a name is given as asked, so a consumer re-registering keeps its voice. `welcome` names it (`voice`); `POST /v1/speech` with this `client` speaks in it. Voice Operator does not announce consumers (each re-registers after every restart); a client that wants its name heard says it itself, once. `description` (optional): what the consumer is for, for Operator to tell the user (see "Operator") — not limited, but keep it under about 1000 characters. `welcome` or `refused` (`protocol`, `invalid_client`, `invalid_trigger`, `invalid_alias`, `invalid_voice`, `client_taken`, `trigger_taken` — no two consumers may share a word, trigger or alias) and the connection is closed. Registration lasts as long as the connection; while it does, the consumer listens on every source, whoever started it. |
 | `{"type":"start","source":"mac"}` | Hands-free on, on the Mac's microphone. Answered with `session`. |
 | `{"type":"stop"}` | Off, wherever the client turned it on. A dictation under way is finished first, as if the user had stopped speaking: its `transcript` (`reason: "stopped"`) goes out, then `session-ended {why:"off"}`. Nothing heard after the `stop` is dictated; a transcription that takes over 10 s is dropped. |
 | `{"type":"playing","on":bool}` | The client is playing sound of its own on the Mac (a cue): not listened through, plus a tail. |

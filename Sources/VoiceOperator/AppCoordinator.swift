@@ -196,6 +196,23 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             }
         }
         outputWatcher.start()
+        // Opening a headset's microphone at launch makes it switch profile, and its sound drops
+        // out while it does: speech, and the launch cue, wait until the devices are still.
+        if shouldKeepMicrophoneOpen {
+            let watch = DeviceSettleWatch()
+            Task { await SpeechJobManager.shared.holdForStartup(true) }
+            startupSettling = true
+            watch.whenQuiet(quiet: 0.6, atLeast: 1.5, cap: 6) { [weak self] settled in
+                Log.log("launch: microphone \(settled ? "settled" : "still changing at the cap") — \(watch.summary)")
+                watch.stop()
+                Task { await SpeechJobManager.shared.holdForStartup(false) }
+                guard let self else { return }
+                self.startupSettling = false
+                let waiting = self.afterStartupSettles
+                self.afterStartupSettles = []
+                waiting.forEach { $0() }
+            }
+        }
         applyMicrophonePolicy(reason: "launch")
         menuBar.tapToToggleState = { HotkeyPreferences.tapToToggle }
         menuBar.onToggleTapToToggle = { [weak self] in
@@ -252,8 +269,12 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         // The mirror of the restart cue: after a cooperative restart the two play
         // back to back, so the gap between "going down" and "back up" is audible
         // rather than something you have to check the menu for.
-        SoundEffect.launched.play()
+        if startupSettling { afterStartupSettles.append { SoundEffect.launched.play() } } else { SoundEffect.launched.play() }
     }
+
+    /// Launch is waiting for a held-open headset microphone to settle (see `applyMicrophonePolicy(reason: "launch")`).
+    private var startupSettling = false
+    private var afterStartupSettles: [() -> Void] = []
 
     /// Hands-free (`HandsFreeService`): nothing listens until a client connects
     /// and asks, but the socket is there from launch.

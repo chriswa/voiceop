@@ -86,6 +86,9 @@ actor SpeechJobManager {
     private var order: [String] = []
     private var current: String?
     private var dictating = false
+    /// At launch, while a held-open headset microphone is still being negotiated:
+    /// its output drops out then, so speech waits (`holdForStartup`).
+    private var startupHold = false
     /// Hands-free on the Mac's microphone is taking the user's words down, or
     /// sending them: speech waits, as for a Fn dictation, but what is playing is
     /// not interrupted here — talking over it is hands-free's cut-in to decide.
@@ -335,9 +338,16 @@ actor SpeechJobManager {
         order.removeAll { $0 != current }
     }
 
+    func holdForStartup(_ on: Bool) {
+        guard on != startupHold else { return }
+        startupHold = on
+        Log.log("speech queue: \(on ? "held until the microphone has settled after launch" : "released after launch")")
+        if !on { pump() }
+    }
+
     private func pump() {
         defer { refreshActivity() }
-        guard configured, !dictating, !handsFreeHearing, !muted, current == nil, let play else {
+        guard configured, !dictating, !handsFreeHearing, !startupHold, !muted, current == nil, let play else {
             // Waiting behind a dictation, or behind the sentence now playing, is
             // ordinary queueing and says nothing. The states below are the ones
             // that leave a job parked indefinitely, which is indistinguishable

@@ -408,10 +408,6 @@ final class HandsFreeService: @unchecked Sendable {
         if let voiceKind, let voice = HandsFreeVoices.shared.assign(name, kind: voiceKind) {
             welcome["voice"] = voice
             Log.log("hands-free: \(name) speaks as \(voice)")
-            // The user hears the new agent's name, in its voice, whether or not the agent says it.
-            if let spoken = clients[name]?.words.first?.capitalized {
-                Task { _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(spoken) here.", voice: voice)], client: name) }
-            }
         }
         connection.send(welcome)
     }

@@ -923,17 +923,17 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.transcripts.first?.body, "what is Kevin doing?")
     }
 
-    func testAlwaysListeningToOneAnotherConsumersWordGoesToItAndTheFocusStays() {
+    func testAlwaysListeningToOneAnotherConsumersWordGoesToItAndTheFocusFollows() {
         let h = harness(justTurnedOn: true) { $0.heard = { _ in "Jarvis, lights" }; $0.transcript = "Jarvis, lights on." }
         h.engine.addClient("home", words: ["jarvis"])
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
         XCTAssertEqual(h.transcripts.map(\.client), ["home"])
-        XCTAssertEqual(h.engine.focus, "spaceterm")
+        XCTAssertEqual(h.engine.focus, "home", "always listening follows whoever was last spoken to by name")
         XCTAssertEqual(h.cues.last, "alwaysListening")
         h.heard = { _ in "What is Kevin doing" }
         h.transcript = "What is Kevin doing?"
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.last?.client, "spaceterm", "everything else to the focus")
+        XCTAssertEqual(h.transcripts.last?.client, "home", "everything else to the focus")
     }
 
     func testAnotherConsumerSaidAlwaysListeningTakesTheFocus() {

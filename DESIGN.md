@@ -979,15 +979,17 @@ dictation was under way: it is history, not the user talking now.
 
 - **Always listening** to one consumer (its `focus`): any words start a
   dictation, and go to it — except words that begin with another consumer's
-  word or alias, which go to that one, the focus staying where it was. A
-  session starts here, always listening to the client that turned it on.
+  word or alias, which go to that one, and the focus follows it: the next
+  words without a name go to whoever was last spoken to by name (2026-12-06;
+  Operator too). A session starts here, always listening to the client that
+  turned it on.
 - **Split attention** (no focus): only words that begin with a consumer's word
   or alias go anywhere, each to its consumer, and the next words need one
   again. Everything else is ignored, silently: no alarm, no deciding beep.
 
-Nothing moves it on a clock, a count, or a trigger word alone — only a command
-(`HandsFreePhrases.Command`), acted on the moment the words are transcribed, or
-a client's `attention`. Commands count only as the whole utterance, with or
+Nothing moves it on a clock or a count. In split attention a trigger word alone
+does not either. Otherwise only a command (`HandsFreePhrases.Command`), acted
+on the moment the words are transcribed, or a client's `attention` moves it. Commands count only as the whole utterance, with or
 without a consumer's word first:
 
 - `always-listening` — "always listening", "always listen", "sidebar": the

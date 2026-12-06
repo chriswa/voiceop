@@ -781,7 +781,11 @@ final class HandsFreeEngine: @unchecked Sendable {
         case .alwaysListening: changeFocus(utterance.client, why: "\"always listening\"")
         case .stopListening: changeFocus(nil, why: "\"stop listening\"")
         case .quiet: changeFocus(nil, why: "a quiet phrase")
-        case nil: break
+        case nil:
+            // Always listening follows whoever the user last spoke to by name (Operator included).
+            if addressed, focus != nil, focus != utterance.client {
+                changeFocus(utterance.client, why: "spoken to by name")
+            }
         }
         emit(utterance.client, .transcript(text: text, trigger: trigger, body: body, interrupted: utterance.interrupted,
                                            reason: reason, command: command, timing: timing))

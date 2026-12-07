@@ -363,6 +363,17 @@ final class HandsFreeService: @unchecked Sendable {
         follow(focus, why: "\(client) said so", except: nil)
     }
 
+    /// A consumer finished speaking. In split attention the user can't simply answer — their next
+    /// words need a name — so say so, radio style, in its voice: "Juniper out." (2026-12-06)
+    func finishedSpeaking(_ client: String) {
+        queue.async { [self] in
+            guard let registered = clients[client], !engines.isEmpty, engines.first?.focus == nil else { return }
+            let name = registered.words.first?.capitalized ?? client
+            let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
+            Task { _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(name) out.", voice: voice)], client: client, signOff: true) }
+        }
+    }
+
     /// A consumer's speech has played to the user for a while, uncut (`SpeechJobManager.heardFor`):
     /// while always listening, the user's attention goes to it, as if they had addressed it —
     /// their next words without a name answer it. Not Operator, which never holds attention.

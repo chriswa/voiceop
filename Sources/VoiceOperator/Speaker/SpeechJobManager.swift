@@ -74,6 +74,8 @@ actor SpeechJobManager {
         var local = false
         /// The hands-free consumer it speaks for (`POST /v1/speech` with `client`), so a cut-in reaches it.
         var client: String?
+        /// "Juniper out." itself, so finishing it doesn't call for another.
+        var signOff = false
         var version = 0
         /// Where the voice actually stopped, recorded when a listener cut the
         /// job off part-way through a sentence. Absent for every other way a
@@ -189,12 +191,12 @@ actor SpeechJobManager {
     /// off the actor by hands-free, which sends a cut-in to it.
     nonisolated static let speakingClient = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-    func enqueue(parts: [Part], local: Bool = false, client: String? = nil) -> Result? {
+    func enqueue(parts: [Part], local: Bool = false, client: String? = nil, signOff: Bool = false) -> Result? {
         guard !muted else { return Result(id: "", state: .cancelledByClient, playbackState: nil, characterOffset: 0, error: "speech_muted", version: 0) }
         let segments = Self.segments(parts)
         guard !segments.isEmpty else { return Result(id: "", state: .synthesisFailed, playbackState: nil, characterOffset: 0, error: "empty_text", version: 0) }
         let id = "sp_" + UUID().uuidString.lowercased()
-        jobs[id] = Job(id: id, segments: segments, local: local, client: client)
+        jobs[id] = Job(id: id, segments: segments, local: local, client: client, signOff: signOff)
         let chars = parts.reduce(0) { $0 + $1.text.count } + Part.separator.count * max(0, parts.count - 1)
         let voices = parts.map(\.voice).joined(separator: ",")
         Log.log("speech job \(id): accepted \(chars) chars in \(parts.count) part(s) as \(segments.count) sentence(s), voice=\(voices)\(client.map { ", for \($0)" } ?? "")")
@@ -514,6 +516,10 @@ actor SpeechJobManager {
             Log.log("speech job \(id): completed all \(job.segments.count) sentence(s)")
             update(id) { $0.next = next; $0.state = .completed; $0.playbackState = nil }
             order.removeAll { $0 == id }
+            // A consumer finished what it had to say: hands-free may sign it off ("Juniper out.").
+            if let client = job.client, !job.signOff, !order.contains(where: { jobs[$0]?.client == client }) {
+                HandsFreeService.shared.finishedSpeaking(client)
+            }
             pump()
         } else {
             update(id) { $0.next = next; $0.playbackState = dictating || handsFreeHearing ? .waitingForUser : .queued }

@@ -1080,7 +1080,8 @@ final class OperatorAgentTests: XCTestCase {
     }
 
     func testOnlyOperatorByNameTurnsHandsFreeOff() {
-        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: true))
+        XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: true),
+                       "'stop listening' is split attention, even said to Operator")
         XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("turn off hands-free", command: nil, addressed: true))
         XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("Go to sleep.", command: nil, addressed: true))
         XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: false),

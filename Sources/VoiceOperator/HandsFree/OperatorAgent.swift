@@ -32,8 +32,7 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         switch message["type"] as? String {
         case "transcript":
             let body = (message["body"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            // "Operator, stop listening" (said to Operator by name) turns hands-free off altogether;
-            // plain "stop listening" stays what it was, split attention.
+            // "Operator, turn off hands-free" turns hands-free off altogether.
             if Self.turnsHandsFreeOff(body, command: message["command"] as? String, addressed: message["trigger"] is String) {
                 speak("Hands-free off.")
                 turnOffHandsFree()
@@ -64,11 +63,11 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
     }
 
-    /// "Operator, stop listening", "Operator, turn off hands-free", "Operator, hands-free off",
-    /// "Operator, go to sleep": hands-free off — only when Operator is addressed by name.
+    /// "Operator, turn off hands-free", "Operator, hands-free off", "Operator, go to sleep": hands-free
+    /// off — only when Operator is addressed by name. Not "stop listening": that is split attention,
+    /// which a name gets you out of; off can't be undone by voice.
     static func turnsHandsFreeOff(_ body: String, command: String?, addressed: Bool) -> Bool {
         guard addressed else { return false }
-        if command == "stop-listening" { return true }
         let q = body.lowercased().replacingOccurrences(of: "-", with: " ")
         return q.contains("hands free off") || q.contains("turn off hands free") || q.contains("stop hands free")
             || q.contains("go to sleep")

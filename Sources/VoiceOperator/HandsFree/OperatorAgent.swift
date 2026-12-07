@@ -63,14 +63,13 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
     }
 
-    /// "Operator, turn off hands-free", "Operator, hands-free off", "Operator, go to sleep": hands-free
+    /// "Operator, turn off hands-free" or "Operator, hands-free off" — nothing else: hands-free
     /// off — only when Operator is addressed by name. Not "stop listening": that is split attention,
     /// which a name gets you out of; off can't be undone by voice.
     static func turnsHandsFreeOff(_ body: String, command: String?, addressed: Bool) -> Bool {
         guard addressed else { return false }
         let q = body.lowercased().replacingOccurrences(of: "-", with: " ")
-        return q.contains("hands free off") || q.contains("turn off hands free") || q.contains("stop hands free")
-            || q.contains("go to sleep")
+        return q.contains("hands free off") || q.contains("turn off hands free")
     }
 
     /// What needs no model: listing who is here, and who has the user's attention.

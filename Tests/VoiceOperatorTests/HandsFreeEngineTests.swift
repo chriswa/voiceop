@@ -1083,7 +1083,8 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: true),
                        "'stop listening' is split attention, even said to Operator")
         XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("turn off hands-free", command: nil, addressed: true))
-        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("Go to sleep.", command: nil, addressed: true))
+        XCTAssertTrue(OperatorAgent.turnsHandsFreeOff("Hands-free off.", command: nil, addressed: true))
+        XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("Go to sleep.", command: nil, addressed: true), "only the two phrases")
         XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("stop listening", command: "stop-listening", addressed: false),
                        "plain 'stop listening' is split attention")
         XCTAssertFalse(OperatorAgent.turnsHandsFreeOff("list agents", command: nil, addressed: true))

@@ -1047,8 +1047,8 @@ mode), `OperatorAgent`, with the trigger word "operator" and a male voice from
 to a connection. "Operator, list agents" (or "who's here") is answered at once
 with the other consumers' names and no model, and "Operator, who has my
 attention?" names the consumer always listened to (or says nobody, in split
-attention). "Operator, turn off hands-free" (also "hands-free off", "go to
-sleep") turns hands-free off on every source, `session-ended {why: "user"}`, and
+attention). "Operator, turn off hands-free" or "Operator, hands-free off" (and
+nothing else) turns hands-free off on every source, `session-ended {why: "user"}`, and
 sets `idleOff` as idling does, so clients leave it off until asked. "Stop
 listening" is split attention, said to Operator or not: a name gets you out of
 that, but nothing said gets you out of off.

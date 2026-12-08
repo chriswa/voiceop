@@ -418,7 +418,9 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         if type == "info" { connection.send(info(running: message["version"] as? String)); return }
-        if type == "battery", let level = message["level"] as? Double {
+        if type == "battery" {
+            let level = (message["level"] as? NSNumber)?.doubleValue ?? -1
+            Log.log("hands-free: \(connection.device.isEmpty ? "a phone" : connection.device)'s battery: \(level)")
             DeviceBattery.phoneReported(level: level, charging: message["charging"] as? Bool ?? false)
             return
         }

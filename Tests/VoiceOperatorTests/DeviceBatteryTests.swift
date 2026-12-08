@@ -10,7 +10,7 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertEqual(DeviceBattery.report(phone: phone, airPods: .init(left: 80, right: 37, case: nil)),
                        "Phone is 67%. Left AirPod is 80%, right AirPod is 37%.")
         XCTAssertEqual(DeviceBattery.report(phone: .init(percent: 12, charging: true, at: Date()), airPods: .init(left: nil, right: 50, case: nil)),
-                       "Phone is 12% and charging. AirPod is 50%.")
+                       "Phone is 12%. AirPod is 50%.", "charging or not is not said")
         XCTAssertEqual(DeviceBattery.report(phone: nil, airPods: nil),
                        "I don't know the phone's battery. I can't see the AirPods.")
     }

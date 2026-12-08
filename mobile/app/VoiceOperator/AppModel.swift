@@ -395,6 +395,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
     private func reportBattery() {
         let device = UIDevice.current
+        // Read only with monitoring on, or it is -1 (unknown).
+        device.isBatteryMonitoringEnabled = true
+        record.write("battery", ["level": Double(device.batteryLevel), "state": device.batteryState.rawValue])
         guard device.batteryLevel >= 0 else { return }
         let charging = device.batteryState == .charging || device.batteryState == .full
         speakerLink.send(MacLink.json(["type": "battery", "level": Double(device.batteryLevel), "charging": charging]))

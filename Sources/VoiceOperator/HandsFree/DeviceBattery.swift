@@ -69,7 +69,7 @@ enum DeviceBattery {
     static func report(phone: Phone?, airPods: AirPods?) -> String {
         var parts: [String] = []
         if let phone {
-            parts.append("Phone is \(phone.percent)%" + (phone.charging ? " and charging." : "."))
+            parts.append("Phone is \(phone.percent)%.")
         } else {
             parts.append("I don't know the phone's battery.")
         }

@@ -366,7 +366,7 @@ final class HandsFreeEngineTests: XCTestCase {
     func testNotTheTriggerWordStartsNothing() {
         let h = harness { $0.heard = { _ in "It is under control" } }
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(800))
-        XCTAssertEqual(h.checks.count, 1)
+        XCTAssertEqual(h.checks.count, 2, "its start, then the whole of it for the history")
         XCTAssertEqual(h.dictations.count, 0)
         XCTAssertEqual(h.cues, [], "ignored, silently: they are talking to someone else")
     }
@@ -779,7 +779,7 @@ final class HandsFreeEngineTests: XCTestCase {
         let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "Hmm." } }
         inConversation(h)
         h.hear(Sound.quiet(1000), Sound.speech(400), Sound.quiet(2000))
-        XCTAssertEqual(h.checks.count, 2)
+        XCTAssertEqual(h.checks.count, 3, "and the cough heard whole, for the history")
         XCTAssertEqual(h.dictations.count, 1)
     }
 
@@ -941,7 +941,7 @@ final class HandsFreeEngineTests: XCTestCase {
         h.state.voiceOperatorSpeaking = true
         h.state.throughEcho = true
         h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(800))
-        XCTAssertEqual(h.checks.count, 1)
+        XCTAssertEqual(h.checks.count, 2, "its start, then the whole of it for the history")
         XCTAssertEqual(h.cues, [])
     }
 
@@ -1180,5 +1180,16 @@ final class OperatorAgentTests: XCTestCase {
         h.say("Control, what is Kevin doing?")          // locked
         h.say("Operator, unlock.")
         XCTAssertEqual(heard(), ["ignored:-", "sent:spaceterm", "command:lock", "locked:-", "command:unlock"])
+    }
+
+    func testIgnoredSpeechIsHeardWholeForTheHistory() {
+        // December 7: the history had "Hey, when we" and nothing more, the second its check heard.
+        let h = withOperator(justTurnedOn: false)
+        h.heard = { $0 == 0 ? "Hey, when we" : "Hey, when we transcribe longer sections they are cut short" }
+        h.hear(Sound.quiet(1500), Sound.speech(4000), Sound.quiet(1500))
+        let heard = h.events.compactMap { if case .heard(let text, let outcome, _) = $0.event { return "\(outcome): \(text)" }; return nil }
+        XCTAssertEqual(heard, ["ignored: Hey, when we transcribe longer sections they are cut short"])
+        XCTAssertEqual(h.checks.count, 2, "the start, then the whole of it")
+        XCTAssertGreaterThan(h.checks[1], h.checks[0])
     }
 }

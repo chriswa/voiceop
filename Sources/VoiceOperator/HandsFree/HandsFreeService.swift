@@ -429,6 +429,13 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         if type == "install-update" { installUpdate(for: connection); return }
+        // The phone app, once hands-free Siri started is listening: Operator says so, where the user is.
+        if type == "operator-say", message["what"] as? String == "listening" {
+            let voice = operatorAgent.voice
+            Log.log("hands-free: \(connection.device.isEmpty ? "a phone" : connection.device) is listening (Siri): Operator says so")
+            Task { _ = await UserSpeech.speak(parts: [.init(text: "Listening.", voice: voice)], client: OperatorAgent.name) }
+            return
+        }
         if type == "hello" { hello(message, from: connection); return }
         guard let role = connection.role else {
             connection.send(["type": "error", "error": "hello_first"])

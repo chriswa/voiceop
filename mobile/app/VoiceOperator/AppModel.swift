@@ -100,6 +100,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     /// The name Voice Operator knows this phone by, for its speech and its stream alike.
     let deviceName = UIDevice.current.name
     private var infoTimer: Timer?
+    /// Siri turned hands-free on: Operator says "Listening." once it is (`announceListening`).
+    private var listeningAnnouncedFor: Date?
 
     private init() {
         handsFree = HandsFreeSession(engine: engine)
@@ -204,6 +206,23 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         }
     }
 
+    /// "Hey Siri, Voice Operator" turned hands-free on: once the microphone is up and Voice Operator
+    /// is listening, Operator says "Listening." (spoken on the Mac's side, like all its speech).
+    func announceListeningWhenReady() {
+        listeningAnnouncedFor = Date()
+        announceListeningIfReady()
+    }
+
+    private func announceListeningIfReady() {
+        guard let asked = listeningAnnouncedFor else { return }
+        // Off again, or never got going in a minute: nothing to say.
+        guard handsFreeOn, Date().timeIntervalSince(asked) < 60 else { listeningAnnouncedFor = nil; return }
+        guard !handsFreeStarting, speakerConnected else { return }
+        listeningAnnouncedFor = nil
+        record.write("listening-announced", [:])
+        speakerLink.send(MacLink.json(["type": "operator-say", "what": "listening"]))
+    }
+
     /// Every line Voice Operator sends on the stream, as it sent it.
     private func handsFreeLine(_ line: String) {
         guard let data = line.data(using: .utf8),
@@ -217,6 +236,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             standingAside = message["standingAside"] as? String
             checking = message["checking"] as? Bool ?? false
             askInfo()
+            announceListeningIfReady()
         case "cue":
             if let name = message["name"] as? String { Cues.play(name, on: engine) }
         case "heard":
@@ -448,7 +468,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     func engine(_ e: VoiceAudioEngine, state: [String: Any]) {
         if let type = state["outputType"] as? String, type != outputType { outputType = type }
         let running = state["running"] as? Bool ?? false
-        if running != micRunning { micRunning = running }
+        if running != micRunning { micRunning = running; announceListeningIfReady() }
         let silent = state["silentInput"] as? Bool ?? false
         if silent != silentInput { silentInput = silent }
         let playing = e.playback.speech && e.playback.on

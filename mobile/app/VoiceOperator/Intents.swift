@@ -3,8 +3,8 @@ import CallKit
 import Foundation
 
 /// "Hey Siri, Voice Operator": opens the app (iOS opens no microphone from the background) and
-/// turns hands-free on. Already on, or a phone call under way, and it changes nothing. Opening the
-/// app any other way never starts hands-free.
+/// turns hands-free on, and once it is listening Operator says "Listening." Already on, or a phone
+/// call under way, and it changes nothing. Opening the app any other way never starts hands-free.
 ///
 /// The app's only App Intent, and its one Siri phrase. Siri hears the app as "Voice" too
 /// (`INAlternativeAppNames` in Info.plist), so the phrase `\(.applicationName) Operator` is
@@ -23,6 +23,7 @@ struct StartHandsFreeIntent: AppIntent {
             model.record.write("siri-ignored", ["why": "a phone call is under way"])
         } else {
             model.setHandsFree(true, why: "Siri")
+            model.announceListeningWhenReady()
         }
         return .result()
     }

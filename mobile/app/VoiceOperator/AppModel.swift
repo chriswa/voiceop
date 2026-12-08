@@ -56,6 +56,10 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var outputType: String?
     /// The microphone is running but hears only zeros (AirPods whose microphone is elsewhere).
     @Published private(set) var silentInput = false
+    /// Speech is being checked for a name (Voice Operator's `checking`).
+    @Published private(set) var checking = false
+    /// An agent's voice is playing on this phone.
+    @Published private(set) var speaking = false
 
     let engine = VoiceAudioEngine(badStateDefaultsKey: "voiceoperator.badState")
     private let handsFree: HandsFreeSession
@@ -165,6 +169,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             focus = message["focus"] as? String
             locked = message["locked"] as? Bool ?? false
             standingAside = message["standingAside"] as? String
+            checking = message["checking"] as? Bool ?? false
             askInfo()
         case "cue":
             if let name = message["name"] as? String { Cues.play(name, on: engine) }
@@ -266,6 +271,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         if let type = state["outputType"] as? String, type != outputType { outputType = type }
         let silent = state["silentInput"] as? Bool ?? false
         if silent != silentInput { silentInput = silent }
+        let playing = e.playback.speech && e.playback.on
+        if playing != speaking { speaking = playing }
     }
     func engine(_ e: VoiceAudioEngine, speech: [String: Any]) {}
     func engine(_ e: VoiceAudioEngine, log message: String) { record.log(message) }

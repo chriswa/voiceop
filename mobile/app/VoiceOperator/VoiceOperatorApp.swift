@@ -9,7 +9,6 @@ struct VoiceOperatorApp: App {
         WindowGroup {
             HomeView(model: model)
                 .onOpenURL { model.open($0) }
-                .tint(Palette.magenta)
         }
     }
 }
@@ -20,11 +19,11 @@ enum Palette {
     static let indigoTop = Color(red: 0.19, green: 0.12, blue: 0.42)
     static let indigoBottom = Color(red: 0.08, green: 0.05, blue: 0.20)
     /// Icons and text on the dock.
-    static let onDock = Color.white.opacity(0.72)
+    static let onDock = Color.white.opacity(0.75)
 }
 
 /// The screen: what to read, scrolling — who is listening and what can be said — over one big
-/// hands-free button fixed at the bottom, in reach of the thumb, with the status in icons beside it.
+/// hands-free button fixed at the bottom, in reach of the thumb, with the status beside it.
 struct HomeView: View {
     @ObservedObject var model: AppModel
     @State private var settings = false
@@ -34,6 +33,9 @@ struct HomeView: View {
             PairingView(model: model)
         } else {
             GeometryReader { geometry in
+                // The dock reaches into the home indicator's space, and its contents half way in:
+                // the space under it is not wasted, and the button sits lower, nearer the thumb.
+                let inset = geometry.safeAreaInsets.bottom
                 VStack(spacing: 0) {
                     List {
                         if let text = model.lastDictation { dictationSection(text) }
@@ -42,9 +44,10 @@ struct HomeView: View {
                         phraseGroup("Operator", group: "operator")
                     }
                     .listStyle(.insetGrouped)
-                    BottomBar(model: model, settings: $settings)
-                        .frame(height: max(150, geometry.size.height * 0.2))
+                    BottomBar(model: model, settings: $settings, bottomPadding: max(6, inset * 0.45))
+                        .frame(height: max(140, geometry.size.height * 0.17) + inset * 0.45)
                 }
+                .ignoresSafeArea(edges: .bottom)
             }
             .sheet(isPresented: $settings) { SettingsView(model: model) }
         }
@@ -91,21 +94,67 @@ struct HomeView: View {
     }
 }
 
-// MARK: - The bottom bar
+// MARK: - Status, the same icons on the dock and in Settings
 
-/// Status icons on the left, the hands-free button in the middle, settings on the right.
+/// What the dock's status column shows, each with its icon and a word, so Settings can list the
+/// same icons with what they mean.
+@MainActor
+enum Status {
+    /// The Mac: connected (both links up), or connecting.
+    static func mac(_ model: AppModel) -> (connected: Bool, word: String) {
+        let up = model.streamConnected && model.speakerConnected
+        return (up, up ? "Mac" : "Connecting")
+    }
+
+    /// Where speech for the user plays: this phone, or the Mac.
+    static func speechHere(_ model: AppModel) -> Bool { model.userPlace.hasPrefix("phone") }
+
+    /// Where this phone's sound goes, while hands-free is on.
+    static func route(_ model: AppModel) -> (icon: String, word: String) {
+        switch model.outputType ?? "" {
+        case let type where type.hasPrefix("Bluetooth"): return ("airpods", "AirPods")
+        case "Speaker": return ("speaker.wave.2.fill", "Speaker")
+        case "Receiver": return ("iphone", "Earpiece")
+        case "Headphones": return ("headphones", "Headphones")
+        default: return ("questionmark.circle", "Unknown")
+        }
+    }
+}
+
+/// The Mac, with a dot for its link: green connected, orange connecting.
+struct MacStatusIcon: View {
+    let connected: Bool
+    var body: some View {
+        Image(systemName: "laptopcomputer")
+            .overlay(alignment: .topTrailing) {
+                Circle().fill(connected ? Color.green : Color.orange).frame(width: 9, height: 9)
+                    .offset(x: 4, y: -3)
+            }
+    }
+}
+
+/// Where speech for you plays: a speaker on this phone, or on the Mac.
+struct SpeechPlaceIcon: View {
+    let here: Bool
+    var body: some View {
+        Image(systemName: here ? "iphone.gen3.radiowaves.left.and.right" : "laptopcomputer.and.iphone")
+    }
+}
+
+// MARK: - The dock
+
+/// The status on the left, the hands-free button in the middle, settings on the right.
 struct BottomBar: View {
     @ObservedObject var model: AppModel
     @Binding var settings: Bool
+    let bottomPadding: CGFloat
 
     var body: some View {
         ZStack {
-            // A dock apart from the list: the icon's indigo, rounded at the top, lifted by a shadow —
-            // never mistaken for more of what scrolls above it.
+            // A dock apart from the list: the icon's indigo, rounded at the top, lifted by a shadow.
             UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
                 .fill(LinearGradient(colors: [Palette.indigoTop, Palette.indigoBottom], startPoint: .top, endPoint: .bottom))
                 .shadow(color: .black.opacity(0.25), radius: 12, y: -3)
-                .ignoresSafeArea(edges: .bottom)
             HStack(alignment: .center) {
                 StatusColumn(model: model).frame(maxWidth: .infinity, alignment: .leading)
                 VStack(spacing: 6) {
@@ -120,7 +169,8 @@ struct BottomBar: View {
                 .accessibilityLabel("Settings")
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 10)
+            .padding(.top, 12)
+            .padding(.bottom, bottomPadding)
         }
     }
 
@@ -138,6 +188,37 @@ struct BottomBar: View {
     }
 }
 
+/// Left of the button, one row each, the icon centred in its column and a word beside it: the Mac
+/// and its link, where speech for you plays, and while hands-free is on, where the sound goes and a
+/// microphone that hears nothing.
+struct StatusColumn: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        let mac = Status.mac(model)
+        VStack(alignment: .leading, spacing: 8) {
+            row(MacStatusIcon(connected: mac.connected), mac.word)
+            row(SpeechPlaceIcon(here: Status.speechHere(model)), Status.speechHere(model) ? "Speech here" : "Speech on Mac")
+            if model.handsFreeOn {
+                let route = Status.route(model)
+                row(Image(systemName: route.icon), route.word)
+                if model.silentInput { row(Image(systemName: "mic.slash.fill").foregroundStyle(.red), "No sound") }
+            }
+        }
+        .foregroundStyle(Palette.onDock)
+    }
+
+    private func row(_ icon: some View, _ word: String) -> some View {
+        HStack(spacing: 8) {
+            icon.font(.system(size: 17)).frame(width: 30, alignment: .center)
+            Text(word).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - The button
+
 /// The big button: tap to turn hands-free on or off. Its icon is the mode — the one thing to see at a
 /// glance: no Mac (dark, disabled), off (an ear), split attention (a walkie-talkie: say a name, then
 /// talk), always listening (a handset: just talk), locked (a padlock). Its ring pulses while words are
@@ -146,25 +227,27 @@ struct HandsFreeButton: View {
     @ObservedObject var model: AppModel
     @State private var pulse = false
 
-    private enum Mode { case disconnected, off, split, always, locked }
+    enum Mode: CaseIterable { case disconnected, off, split, always, locked }
 
-    private var mode: Mode {
+    static func mode(_ model: AppModel) -> Mode {
         if !model.streamConnected && !model.handsFreeOn { return .disconnected }
         guard model.handsFreeOn else { return .off }
         if model.locked { return .locked }
         return model.focus != nil ? .always : .split
     }
 
+    private var mode: Mode { Self.mode(model) }
+
     var body: some View {
         Button {
             model.setHandsFree(!model.handsFreeOn, why: "the button")
         } label: {
             ZStack {
-                Circle().fill(fill)
-                Circle().stroke(ring, lineWidth: model.handsFreeOn ? 5 : 2)
-                    .scaleEffect(model.phase == "hearing" && pulse ? 1.12 : 1)
-                    .opacity(model.phase == "hearing" && pulse ? 0.4 : 1)
-                icon.foregroundStyle(iconColor)
+                Circle().fill(Self.fill(mode, hearing: model.phase == "hearing"))
+                Circle().stroke(activity.style, lineWidth: model.handsFreeOn ? 6 : 2)
+                    .scaleEffect(activity == .hearing && pulse ? 1.12 : 1)
+                    .opacity(activity == .hearing && pulse ? 0.45 : 1)
+                Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode))
                 if model.handsFreeOn && model.standingAside != nil {
                     Image(systemName: "speaker.slash.fill").font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white).padding(6).background(Circle().fill(.gray))
@@ -176,7 +259,7 @@ struct HandsFreeButton: View {
         }
         .buttonStyle(.plain)
         .disabled(mode == .disconnected)
-        .accessibilityLabel(label)
+        .accessibilityLabel(Self.meaning(mode))
         .onChange(of: model.phase) { _, phase in
             if phase == "hearing" {
                 withAnimation(.easeInOut(duration: 0.6).repeatForever()) { pulse = true }
@@ -186,36 +269,87 @@ struct HandsFreeButton: View {
         }
     }
 
-    @ViewBuilder private var icon: some View {
+    /// What hands-free is doing, as the ring's colour — the Mac's menu-bar bullhorn's colours: a pastel
+    /// rainbow waiting for a name, a rainbow always listening, white checking speech for a name, red
+    /// taking words down, yellow sending them, green an agent speaking here, grey standing aside for
+    /// our own voice; red and still, locked.
+    enum Activity: CaseIterable {
+        case off, waiting, conversation, checking, hearing, sending, speaking, standingAside, locked
+
+        var style: AnyShapeStyle {
+            switch self {
+            case .off: AnyShapeStyle(Color.white.opacity(0.3))
+            case .waiting: AnyShapeStyle(AngularGradient(colors: Self.rainbow.map { $0.opacity(0.55) }, center: .center))
+            case .conversation: AnyShapeStyle(AngularGradient(colors: Self.rainbow, center: .center))
+            case .checking: AnyShapeStyle(Color.white)
+            case .hearing, .locked: AnyShapeStyle(Color.red)
+            case .sending: AnyShapeStyle(Color.yellow)
+            case .speaking: AnyShapeStyle(Color.green)
+            case .standingAside: AnyShapeStyle(Color.gray)
+            }
+        }
+
+        var meaning: String {
+            switch self {
+            case .off: "Off"
+            case .waiting: "Waiting for a name"
+            case .conversation: "Listening, no name needed"
+            case .checking: "Checking for a name"
+            case .hearing: "Taking your words down"
+            case .sending: "Sending them"
+            case .speaking: "An agent is speaking here"
+            case .standingAside: "Not listening while our voice plays"
+            case .locked: "Locked"
+            }
+        }
+
+        private static let rainbow: [Color] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red]
+    }
+
+    private var activity: Activity {
+        guard model.handsFreeOn else { return .off }
+        if model.locked { return .locked }
+        switch model.phase {
+        case "hearing": return .hearing
+        case "sending": return .sending
+        default: break
+        }
+        if model.standingAside != nil { return .standingAside }
+        if model.speaking { return .speaking }
+        if model.checking { return .checking }
+        return model.focus != nil ? .conversation : .waiting
+    }
+
+    @ViewBuilder static func icon(_ mode: Mode, size: CGFloat) -> some View {
         switch mode {
-        case .disconnected: Image(systemName: "network.slash").font(.system(size: 34, weight: .semibold))
-        case .off: Image(systemName: "ear").font(.system(size: 40, weight: .semibold))
-        case .split: WalkieTalkie().frame(width: 30, height: 50)
-        case .always: Image(systemName: "phone.fill").font(.system(size: 40, weight: .semibold))
-        case .locked: Image(systemName: "lock.fill").font(.system(size: 38, weight: .semibold))
+        case .disconnected: Image(systemName: "network.slash").font(.system(size: size * 0.85, weight: .semibold))
+        case .off: Image(systemName: "ear").font(.system(size: size, weight: .semibold))
+        case .split: WalkieTalkie().frame(width: size * 0.75, height: size * 1.25)
+        case .always: Image(systemName: "phone.fill").font(.system(size: size, weight: .semibold))
+        case .locked: Image(systemName: "lock.fill").font(.system(size: size * 0.95, weight: .semibold))
         }
     }
 
-    private var label: String {
+    static func meaning(_ mode: Mode) -> String {
         switch mode {
         case .disconnected: "Not connected to the Mac"
-        case .off: "Hands-free off. Turn it on"
-        case .split: "Split attention. Turn hands-free off"
-        case .always: "Always listening. Turn hands-free off"
-        case .locked: "Locked. Turn hands-free off"
+        case .off: "Hands-free off"
+        case .split: "Split attention — start with a name"
+        case .always: "Always listening — just talk"
+        case .locked: "Locked — only \u{201C}Operator, unlock\u{201D}"
         }
     }
 
-    private var fill: Color {
+    static func fill(_ mode: Mode, hearing: Bool = false) -> Color {
         switch mode {
         case .disconnected: Color.black.opacity(0.35)
         case .off: Color.white.opacity(0.14)
         case .locked: Color.red.opacity(0.22)
-        case .split, .always: Palette.magenta.opacity(model.phase == "hearing" ? 1 : 0.85)
+        case .split, .always: Palette.magenta.opacity(hearing ? 1 : 0.85)
         }
     }
 
-    private var iconColor: Color {
+    static func iconColor(_ mode: Mode) -> Color {
         switch mode {
         case .disconnected: Color(white: 0.45)
         case .off: Palette.onDock
@@ -224,7 +358,7 @@ struct HandsFreeButton: View {
         }
     }
 
-    private var ring: Color {
+    static func ring(_ mode: Mode) -> Color {
         switch mode {
         case .disconnected: .clear
         case .off: Color.white.opacity(0.3)
@@ -242,13 +376,10 @@ struct WalkieTalkie: View {
         Canvas { context, size in
             let w = size.width, h = size.height
             let color = GraphicsContext.Shading.foreground
-            // Antenna, up from the top left.
             context.fill(Path(roundedRect: CGRect(x: w * 0.18, y: 0, width: w * 0.16, height: h * 0.34),
                               cornerRadius: w * 0.08), with: color)
-            // Body.
             let body = CGRect(x: 0, y: h * 0.26, width: w, height: h * 0.74)
             context.fill(Path(roundedRect: body, cornerRadius: w * 0.22), with: color)
-            // Grille: three slots cut out of the body.
             context.blendMode = .destinationOut
             for i in 0..<3 {
                 let y = body.minY + body.height * (0.18 + Double(i) * 0.15)
@@ -261,51 +392,9 @@ struct WalkieTalkie: View {
     }
 }
 
-/// The small status icons left of the button: the Mac link, where speech for you plays, where this
-/// phone's sound goes, and a microphone that hears nothing.
-struct StatusColumn: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: link.icon).foregroundStyle(link.color).accessibilityLabel(link.label)
-            Image(systemName: speechHere ? "iphone.radiowaves.left.and.right" : "laptopcomputer")
-                .foregroundStyle(Palette.onDock)
-                .accessibilityLabel(speechHere ? "Speech plays here" : "Speech plays on the Mac")
-            if model.handsFreeOn {
-                HStack(spacing: 6) {
-                    Image(systemName: route).foregroundStyle(Palette.onDock)
-                        .accessibilityLabel("Sound goes to \(model.outputType ?? "somewhere unknown")")
-                    if model.silentInput {
-                        Image(systemName: "mic.slash.fill").foregroundStyle(.red)
-                            .accessibilityLabel("The microphone hears nothing")
-                    }
-                }
-            }
-        }
-        .font(.title3)
-    }
-
-    private var speechHere: Bool { model.userPlace.hasPrefix("phone") }
-
-    private var link: (icon: String, color: Color, label: String) {
-        if model.streamConnected && model.speakerConnected { return ("link", .green, "Connected to the Mac") }
-        return ("link.badge.plus", .orange, "Connecting to the Mac")
-    }
-
-    private var route: String {
-        switch model.outputType ?? "" {
-        case let type where type.hasPrefix("Bluetooth"): return "airpods"
-        case "Speaker": return "speaker.wave.2.fill"
-        case "Receiver": return "phone.fill"
-        case "Headphones": return "headphones"
-        default: return "questionmark.circle"
-        }
-    }
-}
-
 // MARK: - Settings and pairing
 
+/// Settings, with the dock's own icons beside what they stand for, so they can be learned here.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -315,19 +404,44 @@ struct SettingsView: View {
             List {
                 if let mac = model.mac {
                     Section("Mac") {
-                        Label(mac.name, systemImage: "desktopcomputer")
-                        Label("\(mac.host):\(mac.port) over Tailscale", systemImage: "network")
-                        Label(model.streamConnected ? "Hands-free link up" : "Hands-free link down",
-                              systemImage: model.streamConnected ? "checkmark.circle.fill" : "xmark.circle")
-                        Label(model.speakerConnected ? "Speech link up" : "Speech link down",
-                              systemImage: model.speakerConnected ? "checkmark.circle.fill" : "xmark.circle")
-                        Label(model.userPlace.hasPrefix("phone") ? "Speech for you plays on this phone" : "Speech for you plays on the Mac",
-                              systemImage: model.userPlace.hasPrefix("phone") ? "iphone.radiowaves.left.and.right" : "laptopcomputer")
+                        row(MacStatusIcon(connected: Status.mac(model).connected),
+                            Status.mac(model).connected ? "\(mac.name) — connected" : "\(mac.name) — connecting…",
+                            detail: "\(mac.host):\(mac.port) over Tailscale")
+                        row(SpeechPlaceIcon(here: Status.speechHere(model)),
+                            Status.speechHere(model) ? "Speech for you plays on this phone" : "Speech for you plays on the Mac",
+                            detail: "Wherever you last talked from")
+                        if model.handsFreeOn {
+                            let route = Status.route(model)
+                            row(Image(systemName: route.icon), "Sound goes to: \(route.word)", detail: nil)
+                        }
+                    }
+                }
+                Section("The button") {
+                    ForEach(HandsFreeButton.Mode.allCases, id: \.self) { mode in
+                        HStack(spacing: 14) {
+                            ZStack {
+                                Circle().fill(HandsFreeButton.fill(mode))
+                                Circle().stroke(HandsFreeButton.ring(mode), lineWidth: 2)
+                                HandsFreeButton.icon(mode, size: 16).foregroundStyle(HandsFreeButton.iconColor(mode))
+                            }
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(Palette.indigoTop))
+                            Text(HandsFreeButton.meaning(mode))
+                        }
+                    }
+                }
+                Section("The ring") {
+                    ForEach(HandsFreeButton.Activity.allCases, id: \.self) { activity in
+                        HStack(spacing: 14) {
+                            Circle().stroke(activity.style, lineWidth: 4).frame(width: 28, height: 28)
+                                .padding(3).background(Circle().fill(Palette.indigoTop))
+                            Text(activity.meaning)
+                        }
                     }
                 }
                 Section("This phone") {
-                    Label(model.deviceName, systemImage: "iphone")
-                    Label("Record: Files → On My iPhone → Voice Operator", systemImage: "doc.text")
+                    row(Image(systemName: "iphone"), model.deviceName, detail: nil)
+                    row(Image(systemName: "doc.text"), "Record", detail: "Files → On My iPhone → Voice Operator")
                 }
                 Section {
                     Button("Unpair from the Mac", role: .destructive) {
@@ -338,6 +452,16 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func row(_ icon: some View, _ text: String, detail: String?) -> some View {
+        HStack(spacing: 14) {
+            icon.font(.system(size: 18)).frame(width: 34, alignment: .center).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
         }
     }
 }

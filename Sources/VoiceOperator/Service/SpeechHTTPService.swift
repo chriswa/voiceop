@@ -284,8 +284,10 @@ final class SpeechHTTPService: @unchecked Sendable {
                     return .init(status: 202, object: object(result))
                 }
             }
-            // Speech for a device that plays it itself (`DeviceSpeech`), named by its client and device.
+            // Speech for a device that plays it itself (`DeviceSpeech`), named by its client and device —
+            // not while speech is muted (Mute Speech, or "Operator, lock"), anywhere.
             if let device = Self.deviceTarget(r.body) {
+                if await SpeechJobManager.shared.isMuted { return .init(status: 503, object: ["error": "speech_muted"]) }
                 switch await DeviceSpeech.shared.speak(parts: parts, client: device.client, device: device.device) {
                 case .accepted(let result): return .init(status: 202, object: object(result))
                 case .unknownDevice: return .init(status: 404, object: ["error": "unknown_device"])

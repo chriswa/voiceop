@@ -50,7 +50,11 @@ final class UserWhereabouts: @unchecked Sendable {
     }
 
     /// The phone app's speaker connected (`name`) or went (nil).
-    func phoneSpeakerConnected(_ name: String?) { phoneSpeaker.withLock { $0 = name } }
+    func phoneSpeakerConnected(_ name: String?) {
+        phoneSpeaker.withLock { $0 = name }
+        // Where speech plays may have changed with it.
+        onChange(place)
+    }
 
     /// Where speech for the user plays now: the phone app's speaker when the user is on the phone
     /// and it is connected, else the Mac.
@@ -100,6 +104,8 @@ enum UserSpeech {
     }
 
     static func speak(parts: [SpeechJobManager.Part], client: String?) async -> Outcome {
+        // Muted — Mute Speech, or "Operator, lock" — nothing plays anywhere: the Mac's queue refuses it.
+        if await SpeechJobManager.shared.isMuted { return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client)) }
         if case .phone(let device) = UserWhereabouts.shared.speechTarget {
             // Its voice is being made: the sonar until the first sentence plays.
             working()

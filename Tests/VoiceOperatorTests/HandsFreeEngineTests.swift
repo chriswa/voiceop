@@ -614,25 +614,37 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.cues.filter { $0 != "dictationStart" }, ["splitAttention", "splitAttention", "splitAttention"])
     }
 
-    func testControlAlwaysListeningGivesItTheFocusWithItsCue() {
-        for phrase in ["Control, always listening.", "Control always listen", "Control, sidebar.", "Patrol, side bar"] {
-            let h = harness { $0.transcript = phrase }
-            h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-            XCTAssertTrue(h.conversation, phrase)
-            XCTAssertEqual(h.focusChanges, ["spaceterm"], phrase)
-            XCTAssertEqual(h.transcripts.first?.command, .alwaysListening, phrase)
-            XCTAssertEqual(h.cues.last, "alwaysListening", phrase)
-        }
+    func testOperatorCallGivesTheAgentTheFocusWithItsCue() {
+        let h = harness()
+        h.engine.addClient(OperatorAgent.name, words: ["operator"])
+        h.heard = { _ in "Operator, call Control." }
+        h.transcript = "Operator, call Control."
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
+        XCTAssertTrue(h.conversation)
+        XCTAssertEqual(h.focusChanges, ["spaceterm"])
+        XCTAssertTrue(h.transcripts.isEmpty, "a command, not words for anyone")
+        XCTAssertEqual(h.cues.last, "alwaysListening")
     }
 
-    func testStopListeningGoesToSplitAttentionWithItsCue() {
-        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Stop listening" }; $0.transcript = "Stop listening." }
-        h.hear(Sound.quiet(1000), Sound.speech(1200), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.last?.command, .stopListening)
+    func testOperatorHangUpGoesToSplitAttentionWithItsCue() {
+        let h = harness(justTurnedOn: true)
+        h.engine.addClient(OperatorAgent.name, words: ["operator"])
+        h.heard = { _ in "Operator, hang up" }
+        h.transcript = "Operator, hang up."
+        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(6000))
         XCTAssertFalse(h.conversation)
         XCTAssertEqual(h.focusChanges, ["spaceterm", nil])
         XCTAssertEqual(h.cues.last, "splitAttention")
         XCTAssertEqual(h.phase, .listening, "hands-free stays on")
+    }
+
+    func testBarePhrasesAreJustWords() {
+        // December 7: every phrase that moves attention is said to Operator; bare, they are words.
+        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Stop listening" }; $0.transcript = "Stop listening." }
+        h.hear(Sound.quiet(1000), Sound.speech(1200), Sound.quiet(3500))
+        XCTAssertEqual(h.transcripts.last?.text, "Stop listening.")
+        XCTAssertNil(h.transcripts.last?.command)
+        XCTAssertTrue(h.conversation, "still always listening")
     }
 
     func testInSplitAttentionSpeechWithoutAWordIsIgnoredSilently() {
@@ -786,72 +798,11 @@ final class HandsFreeEngineTests: XCTestCase {
         h.hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(3500))
     }
 
-    func testControlStopTalkingQuietsControlAlone() {
-        let h = harness { $0.transcript = "Control, stop talking." }
-        h.engine.addClient("home", words: ["jarvis"])
-        h.engine.setFocus("spaceterm", why: "test")
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.map(\.command), [.quiet])
-        XCTAssertEqual(h.transcripts.map(\.client), ["spaceterm"], "said to Control: only Control")
-        XCTAssertFalse(h.conversation, "back to split attention")
-        XCTAssertEqual(h.cues.last, "splitAttention")
-        XCTAssertEqual(h.phase, .listening, "hands-free stays on")
-    }
 
-    func testEveryQuietPhraseCountsAlwaysListeningAndGoesToEveryConsumer() {
-        for phrase in ["Stop talking.", "Stop conversation", "Stop the conversation.", "End conversation.",
-                       "End the conversation", "Shutdown.", "Shut down", "Let me turn this off.", "Lemme turn this thing off"] {
-            let h = harness(justTurnedOn: true) { $0.transcript = phrase; $0.heard = { _ in "Stop" } }
-            h.engine.addClient("home", words: ["jarvis"])
-            h.hear(Sound.quiet(1000), Sound.speech(1000), Sound.quiet(3500))
-            XCTAssertEqual(Set(h.transcripts.compactMap(\.client)), ["spaceterm", "home"], phrase)
-            XCTAssertTrue(h.transcripts.allSatisfy { $0.command == .quiet }, phrase)
-            XCTAssertFalse(h.conversation, phrase)
-            XCTAssertEqual(h.cues.last, "splitAttention", phrase)
-        }
-    }
 
-    func testAQuietPhraseInsideALongerRequestIsWords() {
-        let h = harness { $0.transcript = "Control, shut down the dev server." }
-        h.hear(Sound.quiet(1500), Sound.speech(2500), Sound.quiet(3500))
-        XCTAssertNil(h.transcripts.first?.command)
-        XCTAssertEqual(h.transcripts.first?.body, "shut down the dev server.")
-    }
 
-    func testAQuietPhraseWithoutAWordIsHeardInSplitAttention() {
-        for (start, whole) in [("Let me turn", "Let me turn this off."), ("Stop", "Stop talking."), ("End", "End conversation."),
-                               ("Shut", "Shut down."), ("Let me turn this", "Let me turn this thing off.")] {
-            let h = harness { $0.heard = { $0 == 0 ? start : whole } }
-            h.engine.addClient("home", words: ["jarvis"])
-            h.state.clientSpeaking = true
-            h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(1000))
-            XCTAssertEqual(h.checks.count, 2, whole)
-            XCTAssertGreaterThan(h.checks[1], h.checks[0], whole)
-            XCTAssertEqual(h.dictations.count, 0, whole)
-            XCTAssertEqual(h.transcripts.map(\.text), [whole, whole], whole)
-            XCTAssertEqual(Set(h.transcripts.compactMap(\.client)), ["spaceterm", "home"], whole)
-            XCTAssertEqual(h.transcripts.first?.command, .quiet, whole)
-            XCTAssertEqual(h.cutIns, [], "over the client's voice, cutting it off is left to the consumer going quiet")
-            XCTAssertEqual(h.cues, ["splitAttention"], whole)
-            // Kept turned down from the first syllable until then.
-            XCTAssertEqual(h.ducks, [true, false], whole)
-        }
-    }
 
-    func testAQuietPhraseStartThatWasSomethingElseIsIgnored() {
-        let h = harness { $0.heard = { $0 == 0 ? "Let me turn" : "Let me turn the page" } }
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(1000))
-        XCTAssertEqual(h.transcripts.count, 0)
-        XCTAssertEqual(h.cues, [])
-    }
 
-    func testAQuietPhraseStartThatRunsOnIsLetGo() {
-        let h = harness { $0.heard = { _ in "Stop" } }
-        h.hear(Sound.quiet(1500), Sound.speech(6000), Sound.quiet(1000))
-        XCTAssertEqual(h.checks.count, 1)
-        XCTAssertEqual(h.cues, [])
-        XCTAssertEqual(h.recorded("quiet-check").first?["verdict"] as? String, "too-long")
-    }
 
     // MARK: Turned off on purpose
 
@@ -958,17 +909,6 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.engine.focus, "spaceterm")
     }
 
-    func testAnotherConsumerSaidAlwaysListeningTakesTheFocus() {
-        let h = harness(justTurnedOn: true) { $0.heard = { _ in "Jarvis, sidebar" }; $0.transcript = "Jarvis, sidebar." }
-        h.engine.addClient("home", words: ["jarvis"])
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.engine.focus, "home")
-        XCTAssertEqual(h.focusChanges.last, "home")
-        h.heard = { _ in "Lights off" }
-        h.transcript = "Lights off."
-        h.hear(Sound.quiet(1500), Sound.speech(1500), Sound.quiet(3500))
-        XCTAssertEqual(h.transcripts.last?.client, "home")
-    }
 
     func testAConsumerLeavingTakesItsFocusWithIt() {
         let h = harness()
@@ -1128,8 +1068,18 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertNil(h.engine.focus)
         XCTAssertEqual(h.lockChanges, [true])
         XCTAssertEqual(h.cues.last, "splitAttention")
-        XCTAssertTrue(h.transcripts.isEmpty, "Operator is not asked about \"lock\"")
+        // Operator is not asked about "lock"; every other consumer is told to go quiet.
+        XCTAssertEqual(h.transcripts.map(\.client), ["spaceterm"])
+        XCTAssertEqual(h.transcripts.first?.command, .quiet)
         XCTAssertEqual(h.recorded("lock").last?["locked"] as? Bool, true)
+    }
+
+    func testEveryWayOfSayingLockLocks() {
+        for phrase in ["Operator, end conversation.", "Operator, stop talking.", "Operator, stop listening.", "Operator, shutdown."] {
+            let h = withOperator()
+            h.say(phrase)
+            XCTAssertTrue(h.engine.locked, phrase)
+        }
     }
 
     func testLockedEverythingButOperatorUnlockIsDropped() {
@@ -1143,8 +1093,9 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(h.dictations.count, dictations)
         XCTAssertTrue(h.engine.locked)
         // Operator by name is dictated, but only unlock counts: anything else is dropped, Operator not told.
+        let told = h.transcripts.count
         h.say("Operator, what's Kevin doing?")
-        XCTAssertTrue(h.transcripts.isEmpty)
+        XCTAssertEqual(h.transcripts.count, told)
         XCTAssertEqual(h.recorded("dropped-locked").count, 1)
         XCTAssertTrue(h.engine.locked)
         h.say("Okay Operator, unlock.")

@@ -3,7 +3,7 @@ import Foundation
 /// What hands-free makes of the words it hears: which consumer they are
 /// addressed to (a leading trigger word or alias), whether they were words at
 /// all rather than a cough or filler, and whether they were one of the phrases
-/// hands-free acts on itself, without waiting for any consumer (`Command`).
+/// hands-free acts on itself, without waiting for any consumer (`OperatorCommand`).
 ///
 /// Spaceterm used to judge all of this itself, behind `/v1/wake-word`
 /// (`src/server/hands-free.ts`, `src/shared/control-shutdown.ts`); it moved here
@@ -102,37 +102,55 @@ enum HandsFreePhrases {
         return String(rest)
     }
 
-    // MARK: - What hands-free acts on itself
+    // MARK: - What hands-free acts on itself: Operator's commands
 
-    /// A phrase hands-free acts on the moment the words are transcribed,
-    /// without asking any consumer. Only the phrase on its own counts, never
-    /// words inside a longer request, with or without a consumer's word first.
+    /// Every phrase that moves the user's attention is said to Operator, like a
+    /// telephone operator (2026-12-07), so each works in every mode — "Operator"
+    /// is a name, heard in split attention too — and nothing said to someone in
+    /// the room sets one off. Only the whole utterance counts, a lead-in allowed
+    /// before the name or the phrase ("Okay Operator, hang up").
     ///
-    /// - `alwaysListening`: "always listening", "always listen" or "sidebar"
-    ///   — the consumer they are said to gets the always-listening focus.
-    /// - `stopListening`: back to split attention.
-    /// - `quiet`: "stop talking", "stop (the) conversation", "end (the)
-    ///   conversation", "shutdown", "let me turn this off", "let me turn this
-    ///   thing off" ("and conversation" as dictation writes "end conversation") — the consumer is told to go quiet (to every consumer, said
-    ///   without a word), and attention goes back to split. Said without a
-    ///   consumer's word, these are heard even in split attention.
+    /// - `call(client)`: "Operator, call Control" — a line to that consumer:
+    ///   always listening to it (the phone app's handset).
+    /// - `hangUp`: "Operator, hang up", "disconnect", "end call" — back to split
+    ///   attention (the walkie-talkie).
+    /// - `lock`: "Operator, lock", and "end conversation", "stop talking", "stop
+    ///   listening", "shutdown" — every word dropped but "Operator, unlock",
+    ///   and every consumer told to go quiet.
+    /// - `unlock`: back to split attention.
+    enum OperatorCommand: Equatable, Sendable {
+        case call(String)
+        case hangUp
+        case lock
+        case unlock
+
+        var name: String {
+            switch self {
+            case .call: "call"
+            case .hangUp: "hang-up"
+            case .lock: "lock"
+            case .unlock: "unlock"
+            }
+        }
+    }
+
+    /// What a consumer is told when the user locks: go quiet — its voice cut off — as the
+    /// transcript's `command`.
     enum Command: String, Sendable {
-        case alwaysListening = "always-listening"
-        case stopListening = "stop-listening"
         case quiet
     }
 
-    static let alwaysListeningPhrases: [[String]] = [["always", "listening"], ["always", "listen"], ["sidebar"], ["side", "bar"]]
-    static let stopListeningPhrases: [[String]] = [["stop", "listening"]]
-    static let quietPhrases: [[String]] = [
-        ["stop", "talking"], ["stop", "conversation"], ["stop", "the", "conversation"],
+    static let hangUpPhrases: [[String]] = [["hang", "up"], ["disconnect"], ["end", "call"], ["end", "the", "call"]]
+    static let lockPhrases: [[String]] = [
+        ["lock"],
         ["end", "conversation"], ["end", "the", "conversation"],
-        // "End conversation" as dictation often writes it (2026-12-07); Spaceterm's list has it too.
+        // "End conversation" as dictation often writes it.
         ["and", "conversation"], ["and", "the", "conversation"],
+        ["stop", "talking"], ["stop", "listening"],
         // "shutdown", "shut down" and "shut-down" are how dictation writes it.
         ["shutdown"], ["shut", "down"],
-        ["let", "me", "turn", "this", "off"], ["let", "me", "turn", "this", "thing", "off"],
     ]
+    static let unlockPhrases: [[String]] = [["unlock"]]
 
     /// Lowercased letters-only words, "lemme" as dictation sometimes writes "let me".
     static func phraseWords(_ text: String) -> [String] {
@@ -144,8 +162,7 @@ enum HandsFreePhrases {
 
     /// A word said before a phrase that does not stop the phrase being all of
     /// the utterance: a greeting (`leadIns`) or filler (`ignoredWords`), as in
-    /// "Okay, stop listening" or "Um, stop talking" (2026-12-07). One only, and
-    /// only before more words: "Okay" alone stays "okay".
+    /// "Operator, okay, hang up". One only, and only before more words.
     static let phraseLeadIns: Set<String> = leadIns.union(ignoredWords.filter { $0.allSatisfy(\.isLetter) })
 
     /// `said` (`phraseWords`) with one leading `phraseLeadIns` word dropped.
@@ -154,35 +171,22 @@ enum HandsFreePhrases {
         return Array(said.dropFirst())
     }
 
-    /// The command `text` — a whole transcript — is, if any. A leading word of
-    /// `words` (the consumer's it was said to) is allowed, and a lead-in
-    /// before the phrase (`withoutLeadIn`) with or without one.
-    static func command(_ text: String, words: [String] = []) -> Command? {
-        let said = withoutLeadIn(phraseWords(body(text, words: words)))
-        if alwaysListeningPhrases.contains(said) { return .alwaysListening }
-        if stopListeningPhrases.contains(said) { return .stopListening }
-        if quietPhrases.contains(said) { return .quiet }
-        return nil
-    }
-
-    /// Operator's lock (2026-12-07), a level above split attention: "Operator,
-    /// lock" drops every word but "Operator, unlock" until it is said. Said to
-    /// Operator by name only — a bare "unlock" is just words, which a lock
-    /// drops — and, like a command, only as the whole utterance, a lead-in
-    /// allowed before the name or the word ("Okay Operator, unlock").
-    enum Lock: String, Sendable {
-        case lock, unlock
-    }
-
-    /// The lock `text` — a whole transcript — asks for, if it is said to Operator (`operatorWords`).
-    static func lock(_ text: String, operatorWords: [String]) -> Lock? {
+    /// The command `text` — a whole transcript — gives Operator, if it is said to Operator by name
+    /// (`operatorWords`). `consumers`: every consumer's words, by name, for "call …".
+    static func operatorCommand(_ text: String, operatorWords: [String],
+                                consumers: [String: [String]] = [:]) -> OperatorCommand? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard addressingWords(spokenWords(trimmed), words: operatorWords) > 0 else { return nil }
-        switch withoutLeadIn(phraseWords(body(trimmed, words: operatorWords))) {
-        case ["lock"]: return .lock
-        case ["unlock"]: return .unlock
-        default: return nil
+        let said = withoutLeadIn(phraseWords(body(trimmed, words: operatorWords)))
+        if lockPhrases.contains(said) { return .lock }
+        if unlockPhrases.contains(said) { return .unlock }
+        if hangUpPhrases.contains(said) { return .hangUp }
+        // "call Control", "call Control please" no: the name and nothing after it.
+        if said.count == 2, said[0] == "call",
+           let client = consumers.keys.sorted().first(where: { $0 != OperatorAgent.name && isWord(said[1], of: consumers[$0] ?? []) }) {
+            return .call(client)
         }
+        return nil
     }
 
     /// What follows "dictate" in words said to Operator ("Operator, dictate see you at six" has the
@@ -203,15 +207,13 @@ enum HandsFreePhrases {
         return first.uppercased() + rest.dropFirst()
     }
 
-    /// What can be said, for a screen to list (the phone app's), in two groups: `control` — the
-    /// phrases that move attention or quiet an agent — and `operator`. Phrases only, to be read at a
-    /// glance. Kept beside the phrases it lists.
+    /// What can be said, for a screen to list (the phone app's): Operator's phrases, to be read at
+    /// a glance. Kept beside the phrases it lists.
     static let spokenGuide: [[String: String]] = [
         // Synonyms share a row.
-        ["group": "control", "say": "Always listening  ·  Sidebar"],
-        ["group": "control", "say": "Stop listening"],
-        ["group": "control", "say": "Stop talking  ·  End conversation  ·  Shutdown  ·  Let me turn this off"],
-        ["group": "operator", "say": "Operator, lock"],
+        ["group": "operator", "say": "Operator, call …"],
+        ["group": "operator", "say": "Operator, hang up  ·  disconnect  ·  end call"],
+        ["group": "operator", "say": "Operator, lock  ·  end conversation  ·  stop talking  ·  stop listening  ·  shutdown"],
         ["group": "operator", "say": "Operator, unlock"],
         ["group": "operator", "say": "Operator, dictate …"],
         ["group": "operator", "say": "Operator, who's here?"],
@@ -219,36 +221,16 @@ enum HandsFreePhrases {
         ["group": "operator", "say": "Operator, turn off hands-free"],
     ]
 
-    /// A burst heard in split attention, without a consumer's word, against
-    /// the quiet phrases said without one: `.whole` — a phrase and nothing
-    /// else; `.start` — the start of one, as the first second of it may be all
-    /// that was heard, so the whole burst is worth checking once it ends:
-    /// "stop", "end" or "shut", or at least "let me". Nil otherwise.
-    enum WakeFreeQuiet: String, Sendable { case whole, start }
-
-    static func wakeFreeQuiet(_ heard: String) -> WakeFreeQuiet? {
-        let words = withoutLeadIn(phraseWords(heard))
-        guard !words.isEmpty else { return nil }
-        if quietPhrases.contains(words) { return .whole }
-        // "Let" alone starts too much that is not "let me turn this off".
-        if words == ["let"] { return nil }
-        // Nor "and", which starts far more than "and conversation".
-        if words == ["and"] { return nil }
-        return quietPhrases.contains { $0.count > words.count && Array($0.prefix(words.count)) == words } ? .start : nil
-    }
-
     /// What a check of a candidate clip came to.
     struct Verdict: Equatable, Sendable {
         /// The consumer it was addressed to, if any.
         var addressee: String?
         /// Real words, filler aside — what always listening needs.
         var words: Bool
-        var quiet: WakeFreeQuiet?
     }
 
     static func judge(_ heard: String, consumers: [String: [String]]) -> Verdict {
         Verdict(addressee: addressee(of: heard, among: consumers),
-                words: !withoutIgnored(spokenWords(heard)).isEmpty,
-                quiet: wakeFreeQuiet(heard))
+                words: !withoutIgnored(spokenWords(heard)).isEmpty)
     }
 }

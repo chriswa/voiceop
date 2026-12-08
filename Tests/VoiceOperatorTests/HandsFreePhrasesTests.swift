@@ -58,60 +58,6 @@ final class HandsFreePhrasesTests: XCTestCase {
 
     // MARK: - Commands
 
-    private let words = ["control", "patrol"]
-
-    func testAlwaysListening() {
-        for text in ["Control, always listening.", "Control always listen", "Patrol, sidebar.", "Control, side bar!",
-                     "Always listening", "Sidebar."] {
-            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .alwaysListening, text)
-        }
-    }
-
-    func testStopListeningWithOrWithoutTheWord() {
-        for text in ["Stop listening.", "stop listening", "Control, stop listening.", "STOP LISTENING!", "Control — stop listening"] {
-            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .stopListening, text)
-        }
-        for text in ["Stop listening to Kevin.", "Tell Kevin to stop listening.", "Stop.", "Listening", "",
-                     "Control, control, stop listening", "Don't stop listening"] {
-            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
-        }
-    }
-
-    func testQuietPhrasesHoweverDictationWritesThem() {
-        for text in ["Control, shutdown.", "Control shut down", "control. Shut down!", "Control — shut-down", "CONTROL, SHUTDOWN",
-                     "Shutdown.", "Stop talking.", "Control, stop talking", "Stop conversation.", "Stop the conversation",
-                     "End conversation.", "Control, end the conversation.", "Let me turn this off.", "Lemme turn this off",
-                     "Let me turn this thing off.", "Control, let me turn this thing off",
-                     "And conversation.", "Control, and conversation.", "And the conversation", "Okay, and conversation."] {
-            XCTAssertEqual(HandsFreePhrases.command(text, words: words), .quiet, text)
-        }
-    }
-
-    func testCommandsNeverInsideALongerRequest() {
-        for text in ["Control, shut down the server.", "Did Kevin shut down the build?", "shutdown now",
-                     "Control, shutdown, then tell Kevin", "", "Let me turn this off and on again.",
-                     "let me turn this off for you", "So let me turn this off.", "Let me turn it off.",
-                     "Control.", "Control, control.", "Stop talking to Kevin.", "Is it always listening?",
-                     "Open the sidebar.", "And conversation with Ruth.", "Tea and conversation."] {
-            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
-        }
-    }
-
-    func testQuietWithoutAWord() {
-        for heard in ["Let me turn this off.", "Lemme turn this thing off", "Stop talking", "End the conversation.", "Shutdown"] {
-            XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet(heard), .whole, heard)
-        }
-        for heard in ["Let me", "Let me turn", "let me turn this", "Lemme turn", "Stop", "Stop the", "End", "Shut"] {
-            XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet(heard), .start, heard)
-        }
-        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("And conversation."), .whole)
-        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("And the"), .start)
-        for heard in ["", "Let", "And", "Control.", "Control, let me turn this off.", "Let me think", "Stop it", "Ending",
-                      "Let us turn", "Let me turn this off now", "Please let me", "Stop listening"] {
-            XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
-        }
-    }
-
     func testAGreetingBeforeTheWordStillAddressesIt() {
         let consumers = ["spaceterm": ["control"], "juniper": ["juniper"]]
         XCTAssertEqual(HandsFreePhrases.addressee(of: "Hey Control, is it done?", among: consumers), "spaceterm")
@@ -120,39 +66,47 @@ final class HandsFreePhrasesTests: XCTestCase {
         XCTAssertNil(HandsFreePhrases.addressee(of: "Hey", among: consumers))
         XCTAssertEqual(HandsFreePhrases.body("Hey Control, is it done?", words: ["control"]), "is it done?")
         XCTAssertEqual(HandsFreePhrases.body("Hey, what's up?", words: ["control"]), "Hey, what's up?")
-        XCTAssertEqual(HandsFreePhrases.command("Hey Control, stop talking.", words: ["control"]), .quiet)
     }
 
-    func testALeadInBeforeAPhraseWithoutTheWord() {
-        XCTAssertEqual(HandsFreePhrases.command("Okay, stop listening.", words: words), .stopListening)
-        XCTAssertEqual(HandsFreePhrases.command("Um, stop listening.", words: words), .stopListening)
-        XCTAssertEqual(HandsFreePhrases.command("OK stop listening", words: words), .stopListening)
-        XCTAssertEqual(HandsFreePhrases.command("Hey, stop talking.", words: words), .quiet)
-        XCTAssertEqual(HandsFreePhrases.command("Hi, always listening.", words: words), .alwaysListening)
-        XCTAssertEqual(HandsFreePhrases.command("Control, okay, stop listening.", words: words), .stopListening)
-        // Still the whole utterance, and one lead-in only.
-        for text in ["Okay, stop listening to Kevin.", "Okay okay, stop listening.", "Okay.", "Um.",
-                     "So, stop listening.", "Okay, tell Kevin to stop listening.", "Um, uh, stop talking."] {
-            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
-        }
-        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Hey, stop talking."), .whole)
-        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Okay, stop"), .start)
-        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Um, let me turn this off."), .whole)
-        for heard in ["Okay", "Um", "Okay, stop listening", "Okay, let me think"] {
-            XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
+    private let op = ["operator", "operators"]
+    private let withOperator = ["spaceterm": ["control", "patrol"], "earwig": ["earwig"], "operator": ["operator", "operators"]]
+
+    private func command(_ text: String) -> HandsFreePhrases.OperatorCommand? {
+        HandsFreePhrases.operatorCommand(text, operatorWords: op, consumers: withOperator)
+    }
+
+    func testOperatorCallsAnAgent() {
+        XCTAssertEqual(command("Operator, call Control."), .call("spaceterm"))
+        XCTAssertEqual(command("Operator call Patrol"), .call("spaceterm"))
+        XCTAssertEqual(command("Okay Operator, call Earwig."), .call("earwig"))
+        for text in ["Operator, call.", "Operator, call Kevin.", "Operator, call Control please.",
+                     "Operator, call Operator.", "Control, call Earwig.", "Call Control."] {
+            XCTAssertNil(command(text), text)
         }
     }
 
-    func testOperatorLockAndUnlock() {
-        let op = ["operator"]
-        XCTAssertEqual(HandsFreePhrases.lock("Operator, lock.", operatorWords: op), .lock)
-        XCTAssertEqual(HandsFreePhrases.lock("Operator unlock", operatorWords: op), .unlock)
-        XCTAssertEqual(HandsFreePhrases.lock("Okay Operator, unlock.", operatorWords: op), .unlock)
-        XCTAssertEqual(HandsFreePhrases.lock("Operator, um, unlock.", operatorWords: op), .unlock)
-        for text in ["Unlock.", "Lock", "Control, unlock", "Operator, unlock the door.", "Operator, lock it",
-                     "Operator.", "Operator, what's unlocked?"] {
-            XCTAssertNil(HandsFreePhrases.lock(text, operatorWords: op), text)
+    func testOperatorHangsUp() {
+        for text in ["Operator, hang up.", "Operator, disconnect.", "Operator, end call.", "Operator, end the call",
+                     "Operators, hang up", "Okay Operator, hang up.", "Operator, um, disconnect"] {
+            XCTAssertEqual(command(text), .hangUp, text)
+        }
+    }
+
+    func testOperatorLocksAndUnlocks() {
+        for text in ["Operator, lock.", "Operator, end conversation.", "Operator, and conversation", "Operator, end the conversation.",
+                     "Operator, stop talking.", "Operator, stop listening.", "Operator, shutdown.", "Operator, shut down",
+                     "Okay Operator, lock."] {
+            XCTAssertEqual(command(text), .lock, text)
+        }
+        XCTAssertEqual(command("Operator unlock"), .unlock)
+        XCTAssertEqual(command("Operator, um, unlock."), .unlock)
+    }
+
+    func testOnlySaidToOperatorAndOnlyTheWholeUtterance() {
+        for text in ["Lock.", "Unlock.", "Hang up.", "Stop talking.", "End conversation.", "Always listening.",
+                     "Control, stop talking.", "Control, hang up.", "Operator, unlock the door.", "Operator, lock it",
+                     "Operator.", "Operator, what's unlocked?", "Operator, stop talking to Kevin.", "Operator, okay okay, lock."] {
+            XCTAssertNil(command(text), text)
         }
     }
 }
-

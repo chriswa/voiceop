@@ -27,6 +27,8 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// re-open a window the user closed.
     private var kokoroSetupShown: KokoroService.Phase?
     private var currentStatus: OperatorStatus = .idle
+    /// Speech was muted by "Operator, lock", so unlocking unmutes it.
+    private var speechMutedByLock = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Log.log("Voice Operator launching — \(BuildInfo.summary)")
@@ -226,7 +228,24 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         hotkey.onStart = { [weak self] mode, trace in self?.arbiter.beginDictation(mode: mode, trace: trace) }
         hotkey.onStop = { [weak self] in self?.arbiter.endDictation(context: Self.frontmostContext()) }
         UserWhereabouts.shared.onChange = { [weak self] place in
-            DispatchQueue.main.async { self?.applyMicrophonePolicy(reason: "the user is on the \(place.description)") }
+            DispatchQueue.main.async {
+                self?.applyMicrophonePolicy(reason: "the user is on the \(place.description)")
+                self?.menuBar.speechOnPhone = UserWhereabouts.shared.speechTarget != .mac
+            }
+        }
+        // "Operator, lock" silences speech, as Mute Speech does, and unlocking gives it back — unless
+        // it was muted before the lock, which is the user's own.
+        HandsFreeService.shared.onLockChanged = { [weak self] locked in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if locked {
+                    self.speechMutedByLock = !self.menuBar.isSpeechMuted
+                    self.menuBar.setSpeechMuted(true)
+                } else if self.speechMutedByLock {
+                    self.speechMutedByLock = false
+                    self.menuBar.setSpeechMuted(false)
+                }
+            }
         }
         // Ctrl+Fn turns hands-free on the Mac's microphone on or off; its key-up ends nothing.
         arbiter.onHandsFreeChord = { [weak self] in

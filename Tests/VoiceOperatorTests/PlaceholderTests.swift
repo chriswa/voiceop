@@ -3,7 +3,7 @@ import XCTest
 
 final class PlaceholderTests: XCTestCase {
     func testStatusTint() {
-        XCTAssertEqual(OperatorStatus.listening.tint, .systemRed)
+        XCTAssertEqual(OperatorStatus.listening.tint, .systemOrange, "macOS's recording orange")
         XCTAssertEqual(OperatorStatus.speaking.tint, .systemGreen)
         XCTAssertNil(OperatorStatus.idle.tint)
     }

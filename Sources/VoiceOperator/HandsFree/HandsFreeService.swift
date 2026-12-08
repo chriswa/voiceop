@@ -52,6 +52,8 @@ final class HandsFreeService: @unchecked Sendable {
     static let playbackTailMs: Double = HandsFreeTuning.standard.playbackTailMs
 
     let queue = DispatchQueue(label: "com.voiceop.hands-free")
+    /// Operator's lock went on or off (on `queue`): the app mutes speech while it holds.
+    var onLockChanged: ((Bool) -> Void)?
 
     /// What the rest of the app tells hands-free, from any thread.
     let host = Host()
@@ -1134,6 +1136,7 @@ final class HandsFreeService: @unchecked Sendable {
         deps.lockChanged = { [weak self] locked in
             guard let self, let engine = engineRef else { return }
             for other in self.engines where other !== engine { other.setLocked(locked, why: "said on another source") }
+            self.onLockChanged?(locked)
         }
         let engine = HandsFreeEngine(owner: owner, words: words, scorer: EnergyScorer(), deps: deps)
         engineRef = engine

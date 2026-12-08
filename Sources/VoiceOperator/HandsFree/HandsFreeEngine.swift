@@ -226,12 +226,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// Frames without speech (about half a second) before a voice turned down
     /// for someone talking comes back up.
     static let unduckFrames = 16
-    /// Quiet (about half a second) that ends speech watched for a quiet
-    /// phrase said without a consumer's word, so the whole of it is checked.
-    static let quietEndFrames = 16
-    /// Speech watched for one that runs past this (about four seconds) is
-    /// something longer, and let go.
-    static let quietMaxFrames = 125
     /// Listening this long with no audio at all is recorded: the client shows
     /// hands-free on, so nothing else would say it is deaf.
     static let deafAfterMs: Double = 5000
@@ -257,7 +251,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     private var live = false
     /// The consumer the user is always listening to; nil in split attention.
     private(set) var focus: String?
-    /// Operator's lock: every word dropped but "Operator, unlock" (`HandsFreePhrases.Lock`). Split
+    /// Operator's lock: every word dropped but "Operator, unlock" (`HandsFreePhrases.OperatorCommand`). Split
     /// attention while it holds, whatever `focus` says; unlocking leaves split attention.
     private(set) var locked = false
     /// Always listening, to a consumer listening here, and not locked.
@@ -271,7 +265,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     private var speechRun = 0
     private var quietRun = 0
     /// Speech without a consumer's word that may be a quiet phrase, watched until it ends.
-    private var quietWatch: (start: Int, frames: Int, quietFrames: Int)?
     /// The dictation under way.
     private var utterance: Utterance?
     /// A dictation that has ended and is being transcribed: at most one, as nothing starts while `sending`.
@@ -480,7 +473,6 @@ final class HandsFreeEngine: @unchecked Sendable {
         // What was said before it went is sent (December 7: a phone app replaced mid-dictation lost
         // 11 s of words); `stop` does the same on purpose, and only an empty one is dropped.
         if utterance != nil { end(.sourceLost) }
-        quietWatch = nil
         if phase == .listening { setPhase(.off) }
         deps.record("source", ["listening": false])
         publishState()
@@ -499,7 +491,6 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         live = false
         deafTimer?.cancel()
-        quietWatch = nil
         if utterance != nil { end(.stopped) }
         guard let pending = transcribing else {
             sourceStopped(final: true)
@@ -537,7 +528,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     func gap() {
         framer.reset()
         listener.resume()
-        quietWatch = nil
         utterance?.lostAudio = true
     }
 
@@ -632,8 +622,7 @@ final class HandsFreeEngine: @unchecked Sendable {
             // Deaf to the trigger word until this ends.
             if standingAside == nil { deps.record("stood-aside", ["why": deaf.why]) }
             standingAside = deaf.cause
-            quietWatch = nil
-            return
+                return
         }
         if standingAside != nil {
             standingAside = nil
@@ -654,7 +643,6 @@ final class HandsFreeEngine: @unchecked Sendable {
                 self?.checked(candidate, window: window, overVoice: overVoice, throughEcho: throughEcho, answer: answer)
             }
         }
-        watchForQuiet()
     }
 
     private func checked(_ candidate: WakeCandidate, window: Bool, overVoice: Bool, throughEcho: Bool = false,
@@ -698,15 +686,7 @@ final class HandsFreeEngine: @unchecked Sendable {
             emit(nil, .notTrigger(heard: heard, throughEcho: throughEcho, echo: echoRejected))
         }
         // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
-        if !match, !window, !lockedOut, phase == .listening, live, !throughEcho {
-            if verdict.quiet != nil {
-                // Perhaps a quiet phrase, which needs no consumer's word: wait for it to end, then check the whole of it.
-                deps.log("it may be a quiet phrase: checking the whole of it once it ends")
-                quietWatch = (start: candidate.start, frames: 0, quietFrames: 0)
-            } else {
-                notAddressed()
-            }
-        }
+        if !match, !window, !lockedOut, phase == .listening, live, !throughEcho { notAddressed() }
         guard match, let client, phase == .listening, live else {
             unduckIfDone()
             publishState()
@@ -741,7 +721,6 @@ final class HandsFreeEngine: @unchecked Sendable {
 
     private func respond(_ candidate: WakeCandidate, client: String, addressed: Bool, interrupted: Bool) {
         setPhase(.hearing)
-        quietWatch = nil
         emit(nil, .cue(.dictationStart))
         let backlog = listener.audioSince(candidate.start)
         let backlogMs = HandsFreeAudio.ms(samples: backlog.count)
@@ -810,63 +789,63 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
     }
 
-    /// An utterance's words: a command acted on here, then to its consumer —
-    /// a quiet phrase said without a consumer's word to every consumer — then
-    /// the cue for the mode the user is now in.
+    /// An utterance's words: Operator's command acted on here (`HandsFreePhrases.OperatorCommand`),
+    /// anything else to its consumer — nothing while locked — then the cue for the mode the user is now in.
     private func transcribed(_ utterance: Utterance, _ transcript: Transcript, reason: String) {
         let text = transcript.text
         let words = consumers[utterance.client] ?? []
         let body = HandsFreePhrases.body(text, words: words)
         // Said to the consumer with its word: whether Apple's model heard it first, or the transcript has it.
         let addressed = utterance.addressed || body != text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let command = HandsFreePhrases.command(text, words: words)
+        let command = utterance.client == OperatorAgent.name
+            ? HandsFreePhrases.operatorCommand(text, operatorWords: words, consumers: consumers) : nil
         deps.log("\(text.count) chars to \(utterance.client) (ended on \(reason)"
-                 + (utterance.interrupted ? ", having cut it off" : "") + (command.map { ", \($0.rawValue)" } ?? "") + ")")
+                 + (utterance.interrupted ? ", having cut it off" : "") + (command.map { ", \($0.name)" } ?? "") + ")")
+        if let command {
+            operatorCommand(command, utterance)
+            return
+        }
+        if locked {
+            deps.log("\(text.count) chars dropped: locked")
+            deps.record("dropped-locked", ["client": utterance.client, "chars": text.count])
+            deps.record("transcribed", ["client": utterance.client, "addressed": addressed, "locked": true])
+            cueMode()
+            return
+        }
         let timing = utterance.lostAudio ? nil : transcript.words.map {
             TranscriptTiming(startedAt: utterance.startedAt, words: $0)
         }
         let trigger = addressed ? words.first : nil
-        let lock = utterance.client == OperatorAgent.name ? HandsFreePhrases.lock(text, operatorWords: words) : nil
-        if locked || lock != nil {
-            lockedWords(utterance, lock: lock, chars: text.count)
-            return
-        }
-        switch command {
-        case .alwaysListening: changeFocus(utterance.client, why: "\"always listening\"")
-        case .stopListening: changeFocus(nil, why: "\"stop listening\"")
-        case .quiet: changeFocus(nil, why: "a quiet phrase")
-        case nil:
-            // Always listening follows whoever the user last spoke to by name — but not Operator,
-            // which answers and leaves the conversation where it was.
-            if addressed, focus != nil, focus != utterance.client, utterance.client != OperatorAgent.name {
-                changeFocus(utterance.client, why: "spoken to by name")
-            }
+        // Always listening follows whoever the user last spoke to by name — but not Operator,
+        // which answers and leaves the conversation where it was.
+        if addressed, focus != nil, focus != utterance.client, utterance.client != OperatorAgent.name {
+            changeFocus(utterance.client, why: "spoken to by name")
         }
         emit(utterance.client, .transcript(text: text, trigger: trigger, body: body, interrupted: utterance.interrupted,
-                                           reason: reason, command: command, timing: timing))
-        if command == .quiet, !addressed {
-            for other in consumers.keys.sorted() where other != utterance.client {
-                emit(other, .transcript(text: text, trigger: nil, body: body, interrupted: false, reason: reason, command: .quiet))
-            }
-        }
-        deps.record("transcribed", ["client": utterance.client, "addressed": addressed,
-                                    "command": command.map { $0.rawValue as Any } ?? NSNull()])
+                                           reason: reason, command: nil, timing: timing))
+        deps.record("transcribed", ["client": utterance.client, "addressed": addressed, "command": NSNull()])
         cueMode()
     }
 
-    /// Words transcribed while locked, or a lock command: "Operator, lock" locks,
-    /// "Operator, unlock" unlocks, and anything else said while locked is
-    /// dropped — no consumer is told, Operator included. Either way the cue for split attention.
-    private func lockedWords(_ utterance: Utterance, lock: HandsFreePhrases.Lock?, chars: Int) {
-        switch lock {
-        case .lock?: changeLock(true, why: "\"Operator, lock\"")
-        case .unlock?: changeLock(false, why: "\"Operator, unlock\"")
-        case nil:
-            deps.log("\(chars) chars dropped: locked")
-            deps.record("dropped-locked", ["client": utterance.client, "chars": chars])
+    /// One of Operator's commands. While locked, only `unlock` counts. Locking tells every consumer
+    /// to go quiet — their voices cut off — as "end conversation" always did. Operator is not asked.
+    private func operatorCommand(_ command: HandsFreePhrases.OperatorCommand, _ utterance: Utterance) {
+        if locked, command != .unlock {
+            deps.log("\"\(command.name)\" dropped: locked")
+            deps.record("dropped-locked", ["client": utterance.client, "command": command.name])
+        } else {
+            switch command {
+            case .call(let client): changeFocus(client, why: "\"Operator, call\"")
+            case .hangUp: changeFocus(nil, why: "\"Operator, hang up\"")
+            case .unlock: changeLock(false, why: "\"Operator, unlock\"")
+            case .lock:
+                changeLock(true, why: "\"Operator, lock\"")
+                for other in consumers.keys.sorted() where other != OperatorAgent.name {
+                    emit(other, .transcript(text: "", trigger: nil, body: "", interrupted: false, reason: "lock", command: .quiet))
+                }
+            }
         }
-        deps.record("transcribed", ["client": utterance.client, "addressed": utterance.addressed,
-                                    "command": lock.map { $0.rawValue as Any } ?? NSNull(), "locked": locked])
+        deps.record("transcribed", ["client": utterance.client, "addressed": true, "command": command.name, "locked": locked])
         cueMode()
     }
 
@@ -998,52 +977,6 @@ final class HandsFreeEngine: @unchecked Sendable {
         deps.record("not-addressed", [:])
     }
 
-    // MARK: - Quiet phrases said without a consumer's word
-
-    /// Each frame while listening, for speech being watched for a quiet phrase
-    /// said without a consumer's word: once it has been quiet for
-    /// `quietEndFrames`, the whole of it is checked, and if it was the phrase
-    /// and nothing else, every consumer is told to go quiet and attention goes
-    /// to split. Speech that runs on is something longer, and let go.
-    private func watchForQuiet() {
-        guard var watch = quietWatch else { return }
-        watch.frames += 1
-        watch.quietFrames = listener.speaking ? 0 : watch.quietFrames + 1
-        if watch.frames > Self.quietMaxFrames {
-            quietWatch = nil
-            deps.record("quiet-check", ["verdict": "too-long"])
-            notAddressed()
-            return
-        }
-        guard watch.quietFrames >= Self.quietEndFrames else { quietWatch = watch; return }
-        quietWatch = nil
-        let clip = listener.audioSince(watch.start)
-        checking += 1
-        deps.check(clip) { [weak self] answer in
-            guard let self else { return }
-            self.checking -= 1
-            var heard = ""
-            if case .heard(let words) = answer { heard = words }
-            let whole = HandsFreePhrases.wakeFreeQuiet(heard) == .whole
-            self.deps.record("quiet-check", ["verdict": whole ? "whole" : "not-it",
-                                             "ms": Int(HandsFreeAudio.ms(samples: clip.count))])
-            if whole, self.phase == .listening, self.live {
-                self.deps.log("\"\(heard)\" without a consumer's word: every consumer goes quiet")
-                self.changeFocus(nil, why: "a quiet phrase")
-                for client in self.consumers.keys.sorted() {
-                    self.emit(client, .transcript(text: heard, trigger: nil, body: heard, interrupted: false,
-                                                  reason: "heard", command: .quiet))
-                }
-                self.cueMode()
-            } else {
-                self.deps.log("not a quiet phrase after all")
-                if self.phase == .listening, self.live { self.notAddressed() }
-                self.unduckIfDone()
-            }
-            self.publishState()
-        }
-    }
-
     // MARK: - The client's voice
 
     /// Every frame while the client's voice plays with echo cancellation:
@@ -1152,7 +1085,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// Back up once they have been quiet a while — unless what they said is
     /// still being decided.
     private func unduckIfDone() {
-        if ducked, quietRun >= Self.unduckFrames, checking == 0, quietWatch == nil { setDuck(false) }
+        if ducked, quietRun >= Self.unduckFrames, checking == 0 { setDuck(false) }
     }
 
     // MARK: - Telling the clients

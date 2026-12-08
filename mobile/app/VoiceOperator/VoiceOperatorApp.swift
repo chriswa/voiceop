@@ -41,7 +41,6 @@ struct HomeView: View {
                         if model.updateVersion != nil { updateSection }
                         if let text = model.lastDictation { dictationSection(text) }
                         agentsSection
-                        phraseGroup("Control phrases", group: "control")
                         phraseGroup("Operator", group: "operator")
                     }
                     .listStyle(.insetGrouped)

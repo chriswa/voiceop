@@ -455,16 +455,29 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
     @objc private func copyLogPath() { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Log.fileURL.path, forType: .string) }
 
+    /// Speech for the user plays on their phone (Voice Operator's phone app), not here: a phone in
+    /// the icon's corner (`UserWhereabouts.speechTarget`).
+    var speechOnPhone = false { didSet { if speechOnPhone != oldValue { refreshIcon() } } }
+
+    /// Mute speech, or unmute it, as the menu item does — "Operator, lock" silences it (2026-12-07).
+    func setSpeechMuted(_ on: Bool) {
+        guard on != muted else { return }
+        toggleMute()
+    }
+
+    var isSpeechMuted: Bool { muted }
+
     private func refreshIcon() {
         guard let button = statusItem.button else { return }
         button.image = Self.icon(status: currentStatus, muted: muted, style: currentStyle,
-                                 degraded: streamHealth.isDegraded, handsFree: handsFree)
+                                 degraded: streamHealth.isDegraded, handsFree: handsFree, speechOnPhone: speechOnPhone)
         let showsHandsFree = currentStatus.tint == nil && handsFree != nil
         button.image?.accessibilityDescription = currentStatus.accessibilityLabel
             + (showsHandsFree ? " — \(handsFree?.accessibilityLabel ?? "")" : "")
             + (Self.badgesVisible(status: currentStatus, style: currentStyle)
                ? " (\(currentStyle.accessibilityLabel))" : "")
             + (streamHealth.isDegraded ? " — dictation is failing" : "")
+            + (speechOnPhone ? " — speech plays on your phone" : "")
     }
 
     /// Preserve the original megaphone and its red/magenta/yellow/cyan/green
@@ -477,7 +490,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     /// Listening, it is magenta: vivid always listening, pale while the trigger
     /// word is needed (`HandsFreeLook.tint`).
     static func icon(status: OperatorStatus, muted: Bool, style: TranscriptStyle = .normal,
-                     degraded: Bool = false, handsFree: HandsFreeLook? = nil) -> NSImage {
+                     degraded: Bool = false, handsFree: HandsFreeLook? = nil, speechOnPhone: Bool = false) -> NSImage {
         let showsDiscard = style.discard && (status == .listening || status == .commandListening)
         let name = showsDiscard ? "trash.fill" : "megaphone.fill"
         let base = NSImage(systemSymbolName: name, accessibilityDescription: "Voice Operator")
@@ -503,6 +516,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             // status colour and they would vanish into the silhouette.
             if badges && !showsDiscard { drawStyleBadges(style, in: rect) }
             if degraded { drawDegradedBadge(in: rect) }
+            if speechOnPhone { drawPhoneBadge(in: rect, color: template ? .black : color) }
             return true
         }
         // A badged icon is no longer monochrome, so it must not be a template
@@ -531,6 +545,23 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     /// yellow "transcribing" icon has almost no contrast on its own. Top-right
     /// keeps it clear of the style badges, which own the bottom edge, and of the
     /// mute slash, which runs corner to corner.
+    /// A small phone in the bottom-right corner: speech for the user plays on their phone. Cut out of
+    /// the megaphone first, so it reads on any tint.
+    private nonisolated static func drawPhoneBadge(in rect: NSRect, color: NSColor) {
+        let height = round(rect.height * 0.52), width = round(height * 0.58)
+        let phone = NSRect(x: rect.maxX - width - 0.5, y: rect.minY + 0.5, width: width, height: height)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current?.compositingOperation = .clear
+        NSBezierPath(roundedRect: phone.insetBy(dx: -1.5, dy: -1.5), xRadius: 3, yRadius: 3).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        color.setStroke()
+        let outline = NSBezierPath(roundedRect: phone.insetBy(dx: 0.6, dy: 0.6), xRadius: 2, yRadius: 2)
+        outline.lineWidth = 1.2
+        outline.stroke()
+        color.setFill()
+        NSBezierPath(rect: NSRect(x: phone.midX - 1.2, y: phone.minY + 1.6, width: 2.4, height: 0.9)).fill()
+    }
+
     private nonisolated static func drawDegradedBadge(in rect: NSRect) {
         let diameter = round(rect.height * 0.38)
         // Inset by the ring width so the ring is not clipped at the image edge.

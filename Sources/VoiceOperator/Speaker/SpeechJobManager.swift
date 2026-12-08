@@ -329,6 +329,8 @@ actor SpeechJobManager {
         else { update(id) { $0.state = .cancelledByClient; $0.playbackState = nil }; order.removeAll { $0 == id } }
         return jobs[id].map(result)
     }
+    var isMuted: Bool { muted }
+
     func setMuted(_ on: Bool) async {
         muted = on
         guard on else { pump(); return }

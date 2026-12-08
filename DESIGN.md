@@ -1003,29 +1003,27 @@ dictation was under way: it is history, not the user talking now.
 
 Nothing moves it on a clock or a count. In split attention a trigger word alone
 does not either. Otherwise only a command (`HandsFreePhrases.Command`), acted
-on the moment the words are transcribed, or a client's `attention` moves it. Commands count only as the whole utterance, with or
-without a consumer's word first, and with or without one greeting or filler
-word before the phrase (`HandsFreePhrases.withoutLeadIn`: "Okay, stop
-listening", "Um, stop talking"; 2026-12-07):
+on the moment the words are transcribed, or a client's `attention` moves it. Commands are all said to Operator, like a telephone operator (2026-12-07):
+"Operator" is a name, so each works in every mode, and nothing said to someone
+in the room sets one off. Only the whole utterance counts, one greeting or
+filler word allowed before the name or the phrase
+(`HandsFreePhrases.operatorCommand`):
 
-- `always-listening` — "always listening", "always listen", "sidebar": the
-  consumer it was said to gets the focus ("Control, sidebar").
-- `stop-listening` — "stop listening": split attention.
-- `quiet` — "stop talking", "stop (the) conversation", "end (the)
-  conversation" ("and conversation", as dictation writes it), "shutdown", "let me turn this off", "let me turn this thing
-  off": split attention, and the consumer goes quiet (its voice off, its
-  replies off — its own business). Said with a consumer's word, to that one;
-  without, to every consumer — and heard without one even in split attention:
-  speech that starts like one is watched until it ends, and checked whole.
-  Hands-free stays on.
+- "Operator, call Control" — a line to that consumer: always listening to it
+  (the phone app's handset).
+- "Operator, hang up" / "disconnect" / "end call" — split attention (the
+  walkie-talkie).
+- "Operator, lock" / "end conversation" / "stop talking" / "stop listening" /
+  "shutdown" — **Operator's lock**, a level above split attention, against
+  stray voices: every word dropped — no consumer's word, no command, no cut-in —
+  until "Operator, unlock", which leaves split attention. Every consumer is
+  told to go quiet (`command: "quiet"`), and speech is muted, as Mute Speech
+  does, until the unlock. Like attention the lock is the user's: every source
+  follows it, a source coming on while another is locked starts locked, and
+  `state` carries `locked`.
 
-**Operator's lock** (2026-12-07), a level above split attention, against
-stray voices: "Operator, lock" drops every word — no consumer's word, no
-command, no quiet phrase, no cut-in — until "Operator, unlock", which leaves
-split attention. Said to Operator by name only, so a bare "unlock" does
-nothing (`HandsFreePhrases.Lock`, `HandsFreeEngine.locked`). Like attention it
-is the user's: every source follows it, a source coming on while another is
-locked starts locked, and `state` carries `locked`.
+The bare phrases of before ("always listening", "sidebar", "stop listening",
+"stop talking", …) are gone; said bare now, they are only words.
 
 **A stream lost, not turned off** — its resume window ran out, as when a
 phone call takes the phone away for minutes — leaves its attention and lock

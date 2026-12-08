@@ -190,6 +190,9 @@ final class HandsFreeEngine: @unchecked Sendable {
         var focusChanged: (_ focus: String?) -> Void = { _ in }
         /// A command here locked or unlocked hands-free (`locked`): for every other source to follow.
         var lockChanged: (_ locked: Bool) -> Void = { _ in }
+        /// One of Operator's commands is about to be acted on (not one dropped while locked): for its
+        /// spoken answer ("Control here.", "Disconnected.", "Locked.", "Unlocked.").
+        var operatorCommanded: (_ command: HandsFreePhrases.OperatorCommand) -> Void = { _ in }
     }
 
     struct Deaf {
@@ -834,6 +837,8 @@ final class HandsFreeEngine: @unchecked Sendable {
             deps.log("\"\(command.name)\" dropped: locked")
             deps.record("dropped-locked", ["client": utterance.client, "command": command.name])
         } else {
+            // Before the change, so the host knows a lock is spoken for before it hears of the lock.
+            deps.operatorCommanded(command)
             switch command {
             case .call(let client): changeFocus(client, why: "\"Operator, call\"")
             case .hangUp: changeFocus(nil, why: "\"Operator, hang up\"")

@@ -63,6 +63,8 @@ private final class Harness {
     var focusChanges: [String?] = []
     /// Each lock or unlock the engine made, for other sources to follow.
     var lockChanges: [Bool] = []
+    /// Operator's commands and lock changes, in the order the engine told of them.
+    var told: [String] = []
 
     final class FakeDictation: HandsFreeEngine.Dictation {
         let backlogSeconds: Double
@@ -126,7 +128,8 @@ private final class Harness {
             continuousTurn: { [unowned self] in miniFactory?() },
             isEcho: { [unowned self] in isEcho($0) },
             focusChanged: { [unowned self] in focusChanges.append($0) },
-            lockChanged: { [unowned self] in lockChanges.append($0) })
+            lockChanged: { [unowned self] in lockChanges.append($0); told.append("lock:\($0)") },
+            operatorCommanded: { [unowned self] in told.append("command:\($0.name)") })
         engine = HandsFreeEngine(owner: "spaceterm", words: ["control", "patrol"], scorer: FakeDetector(), deps: deps)
         engine.sourceState = { [unowned self] in state }
         engine.sourceStarted()
@@ -1153,5 +1156,16 @@ final class OperatorAgentTests: XCTestCase {
         fresh.engine.setFocus(nil, why: "test")
         fresh.engine.sourceStarted()
         XCTAssertEqual(fresh.engine.focus, "spaceterm", "a fresh start is always listening")
+    }
+
+    func testOperatorsCommandIsToldBeforeTheLockSoItsAnswerComesFirst() {
+        let h = withOperator()
+        h.say("Operator, call Control.")
+        h.say("Operator, hang up.")
+        h.say("Operator, lock.")
+        h.say("Operator, hang up.")
+        h.say("Operator, unlock.")
+        XCTAssertEqual(h.told, ["command:call", "command:hang-up", "command:lock", "lock:true", "command:unlock", "lock:false"],
+                       "a command dropped while locked is not answered")
     }
 }

@@ -116,6 +116,17 @@ enum UserSpeech {
         return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client))
     }
 
+    /// Say it, and return once it has been said (or `timeout` seconds have passed).
+    static func speakAndWait(parts: [SpeechJobManager.Part], client: String?, timeout: Double = 6) async {
+        let outcome = await speak(parts: parts, client: client)
+        guard let id = self.id(outcome) else { return }
+        if DeviceSpeech.owns(id) {
+            _ = await DeviceSpeech.shared.status(id: id, wait: timeout)
+        } else {
+            _ = await SpeechJobManager.shared.wait(id: id, seconds: UInt64(timeout))
+        }
+    }
+
     /// The job's id, wherever it went.
     static func id(_ outcome: Outcome) -> String? {
         switch outcome {

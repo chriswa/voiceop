@@ -346,6 +346,41 @@ final class HandsFreeService: @unchecked Sendable {
         Log.log("hands-free: \(text.count) chars dictated, on the Mac's clipboard")
     }
 
+    /// "Operator, lock" is being answered: the mute waits for "Locked." to be said. On `queue`.
+    private var announcingLock = false
+
+    /// Each of Operator's commands answered aloud, where the user is (2026-12-07): the agent called
+    /// says it is there in its own voice ("Earwig here."), and Operator says "Disconnected.",
+    /// "Locked." or "Unlocked." On `queue`.
+    private func announce(_ command: HandsFreePhrases.OperatorCommand) {
+        let operatorVoice = operatorAgent.voice
+        switch command {
+        case .call(let client):
+            let name = clients[client]?.words.first?.capitalized ?? client.capitalized
+            let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
+            Task { await UserSpeech.speakAndWait(parts: [.init(text: "\(name) here.", voice: voice)], client: client) }
+        case .hangUp:
+            Task { await UserSpeech.speakAndWait(parts: [.init(text: "Disconnected.", voice: operatorVoice)], client: OperatorAgent.name) }
+        case .lock:
+            announcingLock = true
+            Task { [weak self] in
+                await UserSpeech.speakAndWait(parts: [.init(text: "Locked.", voice: operatorVoice)], client: OperatorAgent.name, timeout: 4)
+                self?.queue.async {
+                    guard let self else { return }
+                    self.announcingLock = false
+                    // Still locked: now silence speech.
+                    if self.engines.contains(where: \.locked) { self.onLockChanged?(true) }
+                }
+            }
+        case .unlock:
+            // Speech is given back on the main thread (`onLockChanged`): "Unlocked." waits for it.
+            Task {
+                for _ in 0..<15 where await SpeechJobManager.shared.isMuted { try? await Task.sleep(for: .milliseconds(100)) }
+                await UserSpeech.speakAndWait(parts: [.init(text: "Unlocked.", voice: operatorVoice)], client: OperatorAgent.name)
+            }
+        }
+    }
+
     /// The link that pairs the phone app with this Mac, if Tailscale is up.
     func pairingURL() -> URL? {
         guard let host = PhoneLink.tailscaleAddress() else { return nil }
@@ -1136,8 +1171,10 @@ final class HandsFreeService: @unchecked Sendable {
         deps.lockChanged = { [weak self] locked in
             guard let self, let engine = engineRef else { return }
             for other in self.engines where other !== engine { other.setLocked(locked, why: "said on another source") }
-            self.onLockChanged?(locked)
+            // "Operator, lock" mutes speech once "Locked." has been said (`announce`).
+            if !(locked && self.announcingLock) { self.onLockChanged?(locked) }
         }
+        deps.operatorCommanded = { [weak self] command in self?.announce(command) }
         let engine = HandsFreeEngine(owner: owner, words: words, scorer: EnergyScorer(), deps: deps)
         engineRef = engine
         for other in clients.values where other.name != owner { engine.addClient(other.name, words: other.words) }

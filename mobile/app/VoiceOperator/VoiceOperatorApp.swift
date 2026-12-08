@@ -176,7 +176,8 @@ struct BottomBar: View {
 
     /// Under the button: where your words go.
     private var caption: String {
-        if model.locked { return "Locked" }
+        // The phrase that set it, to bring "Operator, unlock" to mind.
+        if model.locked { return "Operator lock" }
         guard model.handsFreeOn else { return model.streamConnected ? "Hands-free off" : "Not connected" }
         if let name = model.name(of: model.focus) { return "Listening to \(name)" }
         return "Say a name first"

@@ -134,6 +134,20 @@ final class HandsFreeStreamTests: XCTestCase {
         XCTAssertFalse(t.raw.contains { $0.contains("resumed") })
     }
 
+    func testUnackedSecondsSaysHowFarBehindTheAcksAre() {
+        let t = FakeTransport()
+        t.stream.transportOpened()
+        t.stream.start()
+        t.vo(["type": "session", "source": "stream", "session": "s1"])
+        XCTAssertEqual(t.stream.unackedSeconds, 0)
+        for _ in 0..<30 { t.stream.audio(pcm(1600)) }   // 3 s
+        XCTAssertEqual(t.stream.unackedSeconds, 3, accuracy: 0.01)
+        t.vo(["type": "ack", "at": 32_000])
+        XCTAssertEqual(t.stream.unackedSeconds, 1, accuracy: 0.01)
+        t.stream.transportClosed()
+        XCTAssertEqual(t.stream.unackedSeconds, 0, "nothing going: not behind")
+    }
+
     func testResumeBeforeTheAckedPointSendsFromTheOldestKept() {
         let t = FakeTransport()
         t.stream.transportOpened()

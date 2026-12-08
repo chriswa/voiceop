@@ -106,6 +106,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private var linkLostCued = false
     /// When the Mac said it is restarting: the drop that follows has its own cue already.
     private var macRestartingAt: Date?
+    /// Twice a second while hands-free is on: the link's acks (`watchLink`).
+    private var linkWatch: Timer?
 
     private init() {
         handsFree = HandsFreeSession(engine: engine)
@@ -206,9 +208,15 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         if on {
             speaker.start()
             handsFree.start(client: "operator", device: deviceName)
+            linkWatch?.invalidate()
+            linkWatch = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.watchLink() }
+            }
         } else {
             handsFree.stop()
             speaker.stop()
+            linkWatch?.invalidate()
+            linkWatch = nil
         }
     }
 
@@ -227,6 +235,18 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         listeningAnnouncedFor = nil
         record.write("listening-announced", [:])
         speakerLink.send(MacLink.json(["type": "operator-say", "what": "listening"]))
+    }
+
+    /// Voice Operator acks every second of audio; none for 2.5 s and the link is dead, whatever TCP
+    /// thinks — noticed in a few seconds, not tens (December 8). Both links go: the network under
+    /// them is the same. The audio is kept and sent again on the resume, so nothing is lost.
+    private func watchLink() {
+        guard handsFreeOn, streamConnected else { return }
+        let behind = handsFree.unackedSeconds
+        guard behind > 2.5 else { return }
+        record.write("link-dead", ["unackedSeconds": behind])
+        streamLink.reconnect(why: String(format: "no ack for %.1fs of audio", behind))
+        speakerLink.reconnect(why: "the stream's link is dead")
     }
 
     /// The network to the Mac dropped, or came back, while hands-free is on: heard, since nothing

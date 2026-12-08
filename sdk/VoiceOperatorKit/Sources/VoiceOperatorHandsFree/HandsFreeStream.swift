@@ -107,7 +107,7 @@ public final class HandsFreeStream {
         }
     }
 
-    /// The transport has gone. The session is kept (Voice Operator keeps it 10 s), and the audio with it.
+    /// The transport has gone. The session is kept (Voice Operator keeps it 60 s), and the audio with it.
     public func transportClosed() {
         connected = false
         awaitingSession = false
@@ -143,7 +143,7 @@ public final class HandsFreeStream {
                 if routeNow != nil { sendRoute() }
             }
         case "session-ended":
-            // Too late to resume (Voice Operator kept it 10 s; the way back took longer — a
+            // Too late to resume (Voice Operator kept it 60 s; the way back took longer — a
             // server restart): still on, so a new session, unnoticed by the app.
             if resuming, isOn, message["why"] as? String == "lost" {
                 endSession()
@@ -195,6 +195,14 @@ public final class HandsFreeStream {
         let cap = Self.bufferSeconds * Self.sampleRate
         while let first = chunks.first, nextAt - first.at > cap, chunks.count > 1 { chunks.removeFirst() }
         if live { sendAudio(at: at, pcm) }
+    }
+
+    /// How much audio has gone to Voice Operator without its ack, in seconds; 0 when none is going.
+    /// Voice Operator acks every second of audio, so more than two or three means the link is dead
+    /// even though TCP has not said so yet.
+    public var unackedSeconds: Double {
+        guard live, let first = chunks.first else { return 0 }
+        return Double(nextAt - first.at) / Double(Self.sampleRate)
     }
 
     /// What the device is playing: `speech`, the client's voice; `echoCancelled`, the microphone does not hear it.

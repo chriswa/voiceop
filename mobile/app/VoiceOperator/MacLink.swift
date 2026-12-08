@@ -88,6 +88,16 @@ final class MacLink {
         drop(scheduleRetry: false)
     }
 
+    /// The link is dead though the socket has not said so (no acks): dropped, and tried again soon.
+    func reconnect(why: String) {
+        guard wanted, connection != nil else { return }
+        log("\(label): \(why) — reconnecting")
+        retry?.cancel()
+        retry = nil
+        attempt = 0
+        drop(scheduleRetry: true)
+    }
+
     /// Try now, not at the next retry: the app came to the front, the network changed.
     func nudge() {
         guard wanted, connection == nil else { return }
@@ -106,12 +116,14 @@ final class MacLink {
         let parameters = NWParameters.tcp
         if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcp.enableKeepalive = true
-            tcp.keepaliveIdle = 10
             // A dead link noticed in seconds, not minutes (December 8: cues for the network
-            // dropping): quiet, three missed probes 3 s apart; streaming, 10 s of audio unacknowledged.
-            tcp.keepaliveInterval = 3
+            // dropping). Hands-free's own watch is faster (`AppModel.watchLink`: audio unacked
+            // for 2.5 s); this is for the link with nothing streaming: 2 s idle, then three
+            // missed probes 1 s apart; 4 s of anything unacknowledged.
+            tcp.keepaliveIdle = 2
+            tcp.keepaliveInterval = 1
             tcp.keepaliveCount = 3
-            tcp.connectionDropTime = 10
+            tcp.connectionDropTime = 4
             tcp.noDelay = true
         }
         let nw = NWConnection(host: NWEndpoint.Host(mac.host), port: port, using: parameters)
@@ -194,8 +206,8 @@ final class MacLink {
         connection = nil
         if wasOpen { onClose?() }
         guard scheduleRetry, wanted else { return }
-        // 1, 2, 4 … up to 30 s.
-        let delay = min(30, pow(2, Double(min(attempt, 5))))
+        // 1, 2, then every 3 s: the way back noticed soon after the network is.
+        let delay = min(3, pow(2, Double(min(attempt, 5))))
         attempt += 1
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.retry = nil; self?.open() } }
         retry = work

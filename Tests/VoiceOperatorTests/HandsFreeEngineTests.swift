@@ -681,6 +681,38 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.engine.focus, "spaceterm", "attention is the user's, not the source's")
     }
 
+    func testADropoutMidDictationIsPausedAndTheResentAudioFinishesItAsOne() {
+        let h = harness()
+        inConversation(h)
+        h.transcript = "Is the build done yet, and did the tests pass?"
+        h.hear(Sound.quiet(1000), Sound.speech(1500))
+        XCTAssertEqual(h.phase, .hearing)
+        let before = h.transcripts.count
+        let dictations = h.dictations.count
+        h.engine.sourcePaused()
+        h.elapse(20_000)
+        XCTAssertEqual(h.transcripts.count, before, "nothing sent while the link is down")
+        XCTAssertFalse(h.dictations.last!.finished)
+        h.engine.sourceStarted(reopened: true)
+        // The phone sends the rest again, at once.
+        h.hearBurst(Sound.speech(1500))
+        h.hear(Sound.quiet(3500))
+        XCTAssertEqual(h.dictations.count, dictations, "one dictation, not two")
+        XCTAssertEqual(h.transcripts.dropFirst(before).map(\.text), ["Is the build done yet, and did the tests pass?"])
+    }
+
+    func testAPausedDictationThatNeverComesBackIsSentAsItWas() {
+        let h = harness()
+        inConversation(h)
+        h.transcript = "Is the build"
+        h.hear(Sound.quiet(1000), Sound.speech(1500))
+        let before = h.transcripts.count
+        h.engine.sourcePaused()
+        h.engine.sourceStopped(final: true)
+        h.settle()
+        XCTAssertEqual(h.transcripts.dropFirst(before).map(\.text), ["Is the build"])
+    }
+
     func testWordsAlwaysListeningCutTheClientsVoiceOff() {
         let h = harness { $0.heard = { $0 == 0 ? "Control, what" : "No, stop." } }
         inConversation(h)

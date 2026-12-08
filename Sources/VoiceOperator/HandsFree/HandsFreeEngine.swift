@@ -485,6 +485,20 @@ final class HandsFreeEngine: @unchecked Sendable {
         publishState()
     }
 
+    /// The source's link dropped and may come back (a phone's stream, kept for a resume): listening
+    /// stops, but a dictation under way is kept open, not sent, so the audio the client sends again
+    /// on resuming finishes it as one (December 8: a dropout split a dictation, and in split
+    /// attention its tail, with no name, was ignored). `sourceStarted(reopened: true)` picks it
+    /// up; `sourceStopped(final: true)`, when it is not coming back, sends what there is.
+    func sourcePaused() {
+        guard live else { return }
+        live = false
+        deafTimer?.cancel()
+        deps.record("source", ["listening": false, "paused": true, "dictating": utterance != nil])
+        if phase == .listening { setPhase(.off) }
+        publishState()
+    }
+
     /// Turned off on purpose (a client's `stop`): a dictation under way ends
     /// right there, as if the speaker had finished, and `done` runs once its
     /// transcript has gone out — or after `stopTimeoutMs`, the dictation then

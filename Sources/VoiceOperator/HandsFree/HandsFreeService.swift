@@ -43,7 +43,9 @@ final class HandsFreeService: @unchecked Sendable {
     static let protocolVersion = 1
     static let socketURL = HistoryStore.supportDir.appendingPathComponent("hands-free.sock")
     /// A stream that drops is kept this long for the client to `resume` it.
-    static let resumeWindowMs: Double = 10_000
+    /// As long as the phone app keeps unacked audio (`HandsFreeStream.bufferSeconds`), so a dropout
+    /// up to that long loses nothing.
+    static let resumeWindowMs: Double = 60_000
     /// Audio a resumed stream replays from before this far back is not acted on
     /// unless a dictation was under way: it is history, not the user talking now.
     static let lateAudioMs: Double = 2_000
@@ -1071,7 +1073,7 @@ final class HandsFreeService: @unchecked Sendable {
         guard streams[session.id] != nil else { return }
         session.connection = nil
         session.droppedAt = Date()
-        session.engine.sourceStopped(final: false)
+        session.engine.sourcePaused()
         Log.log("hands-free: \(session.device)'s stream dropped — waiting \(Int(Self.resumeWindowMs / 1000))s for it")
         let expiry = DispatchWorkItem { [weak self, weak session] in
             guard let self, let session, session.connection == nil else { return }

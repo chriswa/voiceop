@@ -44,6 +44,8 @@ public final class HandsFreeSession {
     private var dictating = false
 
     public var isOn: Bool { stream?.isOn ?? false }
+    /// Audio sent and not yet acked, in seconds (`HandsFreeStream.unackedSeconds`).
+    public var unackedSeconds: Double { stream?.unackedSeconds ?? 0 }
 
     public init(engine: VoiceAudioEngine) {
         self.engine = engine

@@ -314,10 +314,10 @@ struct HandsFreeButton: View {
             ZStack {
                 Circle().fill(model.handsFreeStarting ? Color.white.opacity(0.1) : Self.fill(mode, hearing: model.phase == "hearing"))
                 if model.handsFreeStarting {
-                    // Not listening yet: the mode's icon faint, inside a dashed ring — still, as the
-                    // rest of the button is, until the microphone is up and Voice Operator listening.
-                    Circle().stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 4, dash: [6, 7]))
-                    Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode)).opacity(0.35)
+                    // Not listening yet: no icon, only an arc going round the rim until the microphone
+                    // is up and Voice Operator listening. A tap now turns it off again.
+                    Circle().stroke(Color.white.opacity(0.15), lineWidth: 5)
+                    StartingArc()
                 } else {
                     Circle().stroke(activity.style, lineWidth: model.handsFreeOn ? 6 : 2)
                     Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode))
@@ -333,7 +333,7 @@ struct HandsFreeButton: View {
         }
         .buttonStyle(.plain)
         .disabled(mode == .disconnected)
-        .accessibilityLabel(model.handsFreeStarting ? "Starting — not listening yet" : Self.meaning(mode))
+        .accessibilityLabel(model.handsFreeStarting ? "Starting, not listening yet. Tap to cancel" : Self.meaning(mode))
     }
 
     /// What is happening, as the ring's colour — and only that: the mode is the icon. Quiet (a faint
@@ -420,6 +420,20 @@ struct HandsFreeButton: View {
     /// The ring at rest, for Settings' list of modes: the mode is the icon, the ring is what is happening.
     static func ring(_ mode: Mode) -> Color {
         mode == .disconnected ? .clear : Color.white.opacity(0.3)
+    }
+}
+
+/// The arc that goes round the button while hands-free starts: a quarter of the rim, a turn a second.
+struct StartingArc: View {
+    var body: some View {
+        TimelineView(.animation) { context in
+            let turns = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(Color.white, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(turns * 360))
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -512,12 +526,12 @@ struct SettingsView: View {
                     HStack(spacing: 14) {
                         ZStack {
                             Circle().fill(Color.white.opacity(0.1))
-                            Circle().stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 3.5]))
-                            WalkieTalkie().frame(width: 12, height: 20).foregroundStyle(.white).opacity(0.35)
+                            Circle().stroke(Color.white.opacity(0.15), lineWidth: 2)
+                            Circle().trim(from: 0, to: 0.25).stroke(Color.white, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                         }
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(Palette.indigoTop))
-                        Text("Dashed and faint: not listening yet — the microphone is starting")
+                        Text("An arc going round: not listening yet — the microphone is starting. Tap to cancel.")
                     }
                 }
                 Section("The ring") {

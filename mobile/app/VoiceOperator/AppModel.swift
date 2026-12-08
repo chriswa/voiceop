@@ -101,7 +101,13 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             self?.speaker.transportClosed()
         }
         speakerLink.onLine = { [weak self] line in
-            if line.contains("\"type\":\"info\"") { self?.info(line) } else { self?.speaker.receive(line: line) }
+            if line.contains("\"type\":\"info\"") {
+                self?.info(line)
+            } else if line.contains("\"type\":\"pending-tone\"") {
+                self?.pendingTone(line)
+            } else {
+                self?.speaker.receive(line: line)
+            }
         }
 
         mac = PairedMac.load()
@@ -185,6 +191,28 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         default:
             break
         }
+    }
+
+    // MARK: - An agent thinking
+
+    private var sonarBackstop: DispatchWorkItem?
+
+    /// `{"type":"pending-tone","on":…}`: an agent is working on an answer for the user here — Spaceterm's
+    /// sonar while Control thinks — looped by the engine until told to stop, or a minute at most.
+    private func pendingTone(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        let on = message["on"] as? Bool ?? false
+        sonarBackstop?.cancel()
+        sonarBackstop = nil
+        Cues.sonar(on, on: engine)
+        record.write("pending-tone", ["on": on])
+        guard on else { return }
+        let backstop = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { if let self { Cues.sonar(false, on: self.engine) } }
+        }
+        sonarBackstop = backstop
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: backstop)
     }
 
     // MARK: - "Operator, dictate …"

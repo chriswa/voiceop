@@ -21,6 +21,25 @@ enum Cues {
     private static let haptics: [String: String] = ["dictationStart": "tap", "alwaysListening": "double", "splitAttention": "triple"]
     private static let speedup = 2.0
 
+    /// Spaceterm's thinking sonar (`echoNotes`, thinking-cue.ts): B4 five times, each half the one
+    /// before, then quiet to make one 2.5 s tick — looped by the engine as its pending tone.
+    static func sonar(_ on: Bool, on engine: VoiceAudioEngine) {
+        guard on else {
+            engine.handle(command: "pending-tone", body: ["on": false])
+            return
+        }
+        let gains = [0.05625, 0.028125, 0.0140625, 0.00703125, 0.003515625]
+        let peak = gains[0]
+        var segments: [[Double]] = []
+        for (index, gain) in gains.enumerated() {
+            if index > 0 { segments.append([0, 0.06, 0]) }
+            segments.append([494, 0.24, gain / peak])
+        }
+        let echo = Double(gains.count) * 0.24 + Double(gains.count - 1) * 0.06
+        segments.append([0, 2.5 - echo, 0])
+        engine.handle(command: "pending-tone", body: ["on": true, "name": "sonar", "segments": segments, "gain": peak])
+    }
+
     static func play(_ name: String, on engine: VoiceAudioEngine) {
         if let tone = tones[name] {
             let segments = tone.map { [$0.0, $0.1 / speedup] }

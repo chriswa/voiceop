@@ -249,6 +249,17 @@ final class SpeechHTTPService: @unchecked Sendable {
             UserWhereabouts.shared.here(place, why: (o["why"] as? String) ?? "said by a consumer")
             return .init(status: 200, object: UserWhereabouts.shared.snapshot())
         }
+        // A consumer's "still working" tone for the user — Spaceterm's sonar while Control thinks —
+        // `{"on":true|false,"tone":"sonar"}`: played by the phone app when the user is on the phone
+        // (`"to":"phone"`); otherwise `"to":"none"`, and the consumer plays its own where it is.
+        if r.method == "POST", r.path == "/v1/user/pending-tone" {
+            guard let o = try? JSONSerialization.jsonObject(with: r.body) as? [String: Any], let on = o["on"] as? Bool else {
+                return .init(status: 400, object: ["error": "invalid_body", "detail": "on: true or false"])
+            }
+            let tone = o["tone"] as? String ?? "sonar"
+            let sent = HandsFreeService.shared.toPhoneSpeaker(["type": "pending-tone", "on": on, "tone": tone])
+            return .init(status: 200, object: ["to": sent ? "phone" : "none"])
+        }
         if r.method == "GET", r.path == "/v1/user" {
             return .init(status: 200, object: UserWhereabouts.shared.snapshot())
         }

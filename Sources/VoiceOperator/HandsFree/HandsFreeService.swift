@@ -72,11 +72,6 @@ final class HandsFreeService: @unchecked Sendable {
     /// Voice Operator's phone app's way in, over Tailscale (`PhoneLink`); nil until Tailscale is up.
     private var phoneListener: NWListener?
     private var phoneListenerHost: String?
-    /// The consumer the user was last always listening to, not Operator: where a phone app's
-    /// hands-free starts when nothing else says (`initialAttention`).
-    private var lastFocus: String? = UserDefaults.standard.string(forKey: "handsFree.lastFocus") {
-        didSet { UserDefaults.standard.set(lastFocus, forKey: "handsFree.lastFocus") }
-    }
     private var connections: [ObjectIdentifier: Connection] = [:]
     /// Registered clients by name: their control connection and trigger word.
     private var clients: [String: Client] = [:]
@@ -493,23 +488,30 @@ final class HandsFreeService: @unchecked Sendable {
 
     /// Every source follows the user's attention, which is theirs, not a source's.
     private func follow(_ focus: String?, why: String, except source: HandsFreeEngine?) {
-        noteFocus(focus)
         for engine in engines where engine !== source { engine.setFocus(focus, why: why) }
     }
 
     private var engines: [HandsFreeEngine] { (mac.map { [$0.engine] } ?? []) + streams.values.map(\.engine) }
 
-    private func noteFocus(_ focus: String?) {
-        if let focus, focus != OperatorAgent.name { lastFocus = focus }
-    }
-
-    /// Where a phone app's hands-free starts: what a moment-ago lost stream from it left
-    /// (`lostAttention`), else what another source has now, else always listening to whoever the
-    /// user was last always listening to, else split attention.
+    /// Where Voice Operator's own hands-free starts (the phone app's, or Ctrl+Fn's): what a
+    /// moment-ago lost stream left (`lostAttention`: a phone call took it away), else split attention
+    /// — turning hands-free on always starts there (2026-12-07) — locked if another source is.
     private func initialAttention(lost: HandsFreeEngine.Attention?, for engine: HandsFreeEngine) -> HandsFreeEngine.Attention {
         if let lost { return lost }
-        if let other = engines.first(where: { $0 !== engine }) { return .init(focus: other.focus, locked: other.locked) }
-        return .init(focus: lastFocus.flatMap { clients[$0] != nil ? $0 : nil }, locked: false)
+        return .init(focus: nil, locked: engines.contains { $0 !== engine && $0.locked })
+    }
+
+    /// A message for the phone app's speaker connection — the sonar while an agent thinks — if the
+    /// user is on the phone and it is connected. Whether it went. From any thread.
+    func toPhoneSpeaker(_ message: [String: Any]) -> Bool {
+        guard case .phone(let device) = UserWhereabouts.shared.speechTarget else { return false }
+        return queue.sync {
+            guard let speaker = connections.values.first(where: {
+                $0.role == .speaker && $0.client == UserSpeech.phoneClient && $0.device == device
+            }) else { return false }
+            speaker.send(message)
+            return true
+        }
     }
 
     /// `{"type":"info"}`, from any authenticated connection: who is listening, under which words,

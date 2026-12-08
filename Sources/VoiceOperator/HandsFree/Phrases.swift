@@ -216,6 +216,7 @@ enum HandsFreePhrases {
         ["group": "operator", "say": "Operator, lock  ·  end conversation  ·  stop talking  ·  stop listening  ·  shutdown"],
         ["group": "operator", "say": "Operator, unlock"],
         ["group": "operator", "say": "Operator, dictate …"],
+        ["group": "operator", "say": "Operator, power  ·  battery"],
         ["group": "operator", "say": "Operator, who's here?"],
         ["group": "operator", "say": "Operator, who has my attention?"],
         ["group": "operator", "say": "Operator, turn off hands-free"],

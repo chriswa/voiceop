@@ -67,10 +67,17 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
             speak(reply)
             return
         }
-        let prompt = Self.prompt(question, agents: agents)
+        // "Operator, power" / "battery": the phone's and the AirPods' levels, no model.
+        if DeviceBattery.isAsked(question) {
+            Task { [weak self] in self?.speak(DeviceBattery.report(phone: DeviceBattery.phoneNow, airPods: DeviceBattery.airPodsNow())) }
+            return
+        }
         Task { [weak self] in
             // Thinking: the sonar on the phone app, as for Control, until the answer plays.
             UserSpeech.working()
+            // The batteries, for a question that asks after them some other way ("is my phone charged?").
+            let devices = DeviceBattery.report(phone: DeviceBattery.phoneNow, airPods: DeviceBattery.airPodsNow())
+            let prompt = Self.prompt(question, agents: agents, devices: devices)
             let reply = await ClaudeSummarizer.askHaiku(prompt, tag: "voiceop-operator")
             self?.speak(reply ?? "Sorry, I couldn't get an answer just now.")
         }
@@ -106,19 +113,21 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
     }
 
-    static func prompt(_ question: String, agents: [(name: String, description: String?)]) -> String {
+    static func prompt(_ question: String, agents: [(name: String, description: String?)], devices: String? = nil) -> String {
         let list = agents.isEmpty ? "(none)" : agents.map { "- \($0.name): \($0.description ?? "(no description)")" }
             .joined(separator: "\n")
         return """
         You are Operator, the voice of a speech service that several AI agents use to talk to the user. \
         Your answer is read aloud, so: one or two short spoken sentences, plain words, no markdown, no lists. \
-        You can only tell the user about the agents below — who they are and what each is working on. \
-        Summarize; if there is more detail than fits, say they can ask for more. If the question is not \
-        about the agents, say briefly that you only know which agents are listening.
+        You can tell the user about the agents below — who they are and what each is working on — and \
+        about their devices' batteries. Summarize; if there is more detail than fits, say they can ask \
+        for more. If the question is about neither, say briefly that you only know which agents are \
+        listening and how the batteries are.
 
         <agents>
         \(list)
         </agents>
+        \(devices.map { "\n<batteries>\n\($0)\n</batteries>\n" } ?? "")
 
         The user said to you: \(question)
         """

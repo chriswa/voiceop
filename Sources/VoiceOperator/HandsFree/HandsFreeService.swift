@@ -418,6 +418,10 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         if type == "info" { connection.send(info(running: message["version"] as? String)); return }
+        if type == "battery", let level = message["level"] as? Double {
+            DeviceBattery.phoneReported(level: level, charging: message["charging"] as? Bool ?? false)
+            return
+        }
         if type == "install-update" { installUpdate(for: connection); return }
         if type == "hello" { hello(message, from: connection); return }
         guard let role = connection.role else {

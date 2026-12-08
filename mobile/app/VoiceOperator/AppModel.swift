@@ -125,6 +125,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             self?.speakerConnected = true
             self?.speaker.transportOpened()
             self?.askInfo()
+            self?.reportBattery()
         }
         speakerLink.onClose = { [weak self] in
             self?.speakerConnected = false
@@ -390,10 +391,25 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         return agents.first { $0.client == client }?.name ?? client.capitalized
     }
 
+    // MARK: - The battery, for "Operator, power"
+
+    private func reportBattery() {
+        let device = UIDevice.current
+        guard device.batteryLevel >= 0 else { return }
+        let charging = device.batteryState == .charging || device.batteryState == .full
+        speakerLink.send(MacLink.json(["type": "battery", "level": Double(device.batteryLevel), "charging": charging]))
+    }
+
     // MARK: - The app coming and going
 
     private func observeApp() {
         let center = NotificationCenter.default
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reportBattery() }
+            }
+        }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }

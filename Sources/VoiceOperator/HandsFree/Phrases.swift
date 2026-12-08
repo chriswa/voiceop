@@ -140,10 +140,23 @@ enum HandsFreePhrases {
         }
     }
 
+    /// A word said before a phrase that does not stop the phrase being all of
+    /// the utterance: a greeting (`leadIns`) or filler (`ignoredWords`), as in
+    /// "Okay, stop listening" or "Um, stop talking" (2026-12-07). One only, and
+    /// only before more words: "Okay" alone stays "okay".
+    static let phraseLeadIns: Set<String> = leadIns.union(ignoredWords.filter { $0.allSatisfy(\.isLetter) })
+
+    /// `said` (`phraseWords`) with one leading `phraseLeadIns` word dropped.
+    static func withoutLeadIn(_ said: [String]) -> [String] {
+        guard said.count > 1, let first = said.first, phraseLeadIns.contains(first) else { return said }
+        return Array(said.dropFirst())
+    }
+
     /// The command `text` — a whole transcript — is, if any. A leading word of
-    /// `words` (the consumer's it was said to) is allowed.
+    /// `words` (the consumer's it was said to) is allowed, and a lead-in
+    /// before the phrase (`withoutLeadIn`) with or without one.
     static func command(_ text: String, words: [String] = []) -> Command? {
-        let said = phraseWords(body(text, words: words))
+        let said = withoutLeadIn(phraseWords(body(text, words: words)))
         if alwaysListeningPhrases.contains(said) { return .alwaysListening }
         if stopListeningPhrases.contains(said) { return .stopListening }
         if quietPhrases.contains(said) { return .quiet }
@@ -158,7 +171,7 @@ enum HandsFreePhrases {
     enum WakeFreeQuiet: String, Sendable { case whole, start }
 
     static func wakeFreeQuiet(_ heard: String) -> WakeFreeQuiet? {
-        let words = phraseWords(heard)
+        let words = withoutLeadIn(phraseWords(heard))
         guard !words.isEmpty else { return nil }
         if quietPhrases.contains(words) { return .whole }
         // "Let" alone starts too much that is not "let me turn this off".

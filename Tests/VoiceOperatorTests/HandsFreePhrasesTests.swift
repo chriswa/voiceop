@@ -119,4 +119,24 @@ final class HandsFreePhrasesTests: XCTestCase {
         XCTAssertEqual(HandsFreePhrases.body("Hey, what's up?", words: ["control"]), "Hey, what's up?")
         XCTAssertEqual(HandsFreePhrases.command("Hey Control, stop talking.", words: ["control"]), .quiet)
     }
+
+    func testALeadInBeforeAPhraseWithoutTheWord() {
+        XCTAssertEqual(HandsFreePhrases.command("Okay, stop listening.", words: words), .stopListening)
+        XCTAssertEqual(HandsFreePhrases.command("Um, stop listening.", words: words), .stopListening)
+        XCTAssertEqual(HandsFreePhrases.command("OK stop listening", words: words), .stopListening)
+        XCTAssertEqual(HandsFreePhrases.command("Hey, stop talking.", words: words), .quiet)
+        XCTAssertEqual(HandsFreePhrases.command("Hi, always listening.", words: words), .alwaysListening)
+        XCTAssertEqual(HandsFreePhrases.command("Control, okay, stop listening.", words: words), .stopListening)
+        // Still the whole utterance, and one lead-in only.
+        for text in ["Okay, stop listening to Kevin.", "Okay okay, stop listening.", "Okay.", "Um.",
+                     "So, stop listening.", "Okay, tell Kevin to stop listening.", "Um, uh, stop talking."] {
+            XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
+        }
+        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Hey, stop talking."), .whole)
+        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Okay, stop"), .start)
+        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("Um, let me turn this off."), .whole)
+        for heard in ["Okay", "Um", "Okay, stop listening", "Okay, let me think"] {
+            XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
+        }
+    }
 }

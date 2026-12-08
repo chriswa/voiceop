@@ -1004,7 +1004,9 @@ dictation was under way: it is history, not the user talking now.
 Nothing moves it on a clock or a count. In split attention a trigger word alone
 does not either. Otherwise only a command (`HandsFreePhrases.Command`), acted
 on the moment the words are transcribed, or a client's `attention` moves it. Commands count only as the whole utterance, with or
-without a consumer's word first:
+without a consumer's word first, and with or without one greeting or filler
+word before the phrase (`HandsFreePhrases.withoutLeadIn`: "Okay, stop
+listening", "Um, stop talking"; 2026-12-07):
 
 - `always-listening` — "always listening", "always listen", "sidebar": the
   consumer it was said to gets the focus ("Control, sidebar").

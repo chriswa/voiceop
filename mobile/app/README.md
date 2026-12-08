@@ -28,13 +28,13 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
 - **Staying awake** follows hands-free: while it is on, the speaker keeps the
   engine up, so the app runs in the background and speech reaches it with the
   phone locked. With hands-free off, speech for the user plays on the Mac.
-- **Hands-free** starts from the button, from Siri ("Voice Operator", or
-  "Start Voice Operator"), or from `voiceoperator://hands-free` (Spaceterm's
+- **Hands-free** starts from the button, from Siri ("Hey Siri, Voice Operator"), or from `voiceoperator://hands-free` (Spaceterm's
   button, later). iOS opens no microphone from the background, so each brings
   the app to the front. Opening the app by hand never starts it, and Siri
-  changes nothing while it is already on or a phone call is under way. Siri's
-  phrases are an App Shortcut, the only way an app gets one; the old Get Last
-  Dictation shortcut is gone (the copy button does it).
+  changes nothing while it is already on or a phone call is under way. That phrase
+  is the app's one App Intent: Siri knows the app as "Voice" too
+  (`INAlternativeAppNames`), so `\(.applicationName) Operator` is said as two
+  words, as "Space term" is for Spaceterm. No other shortcuts.
 - **The record** is `Documents/events.jsonl` (Files → On My iPhone → Voice
   Operator), timestamped like Voice Operator's hands-free decision log.
 

@@ -2,12 +2,15 @@ import AppIntents
 import CallKit
 import Foundation
 
-/// "Hey Siri, Voice Operator" (or "start Voice Operator"): the app to the front (iOS opens no
-/// microphone from the background) and hands-free on. The only way besides the button that it
-/// comes on; opening the app by hand never starts it. Already on, or a phone call under way, and
-/// it changes nothing.
+/// "Hey Siri, Voice Operator": opens the app (iOS opens no microphone from the background) and
+/// turns hands-free on. Already on, or a phone call under way, and it changes nothing. Opening the
+/// app any other way never starts hands-free.
+///
+/// The app's only App Intent, and its one Siri phrase. Siri hears the app as "Voice" too
+/// (`INAlternativeAppNames` in Info.plist), so the phrase `\(.applicationName) Operator` is
+/// "Voice Operator" said as two words — the way "Hey Siri, Space term" works for Spaceterm.
 struct StartHandsFreeIntent: AppIntent {
-    static let title: LocalizedStringResource = "Start Hands-Free"
+    static let title: LocalizedStringResource = "Open Voice Operator"
     static let description = IntentDescription("Opens Voice Operator and turns hands-free on.")
     static let openAppWhenRun = true
 
@@ -28,7 +31,7 @@ struct StartHandsFreeIntent: AppIntent {
 struct VoiceOperatorShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(intent: StartHandsFreeIntent(),
-                    phrases: ["\(.applicationName)", "Start \(.applicationName)", "\(.applicationName) hands-free", "Start hands-free in \(.applicationName)"],
-                    shortTitle: "Start Hands-Free", systemImageName: "ear")
+                    phrases: ["\(.applicationName) Operator"],
+                    shortTitle: "Open Voice Operator", systemImageName: "ear")
     }
 }

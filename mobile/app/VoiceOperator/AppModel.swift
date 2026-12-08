@@ -351,6 +351,13 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         record.write("dictation-kept", ["chars": text.count])
     }
 
+    /// Gone from the screen, and from the Action button's shortcut, until the next one.
+    func clearLastDictation() {
+        LastDictation.text = nil
+        lastDictation = nil
+        record.write("dictation-cleared", [:])
+    }
+
     func copyLastDictation() {
         guard let text = LastDictation.text else { return }
         UIPasteboard.general.string = text

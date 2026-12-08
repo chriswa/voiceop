@@ -30,9 +30,11 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
 - **Staying awake** follows hands-free: while it is on, the speaker keeps the
   engine up, so the app runs in the background and speech reaches it with the
   phone locked. With hands-free off, speech for the user plays on the Mac.
-- **Hands-free** starts from the switch, from Siri ("Start Voice Operator"),
-  or from `voiceoperator://hands-free` (Spaceterm's button, later). iOS opens no
-  microphone from the background, so each brings the app to the front.
+- **Hands-free** starts from the button, from Siri ("Voice Operator", or
+  "Start Voice Operator"), or from `voiceoperator://hands-free` (Spaceterm's
+  button, later). iOS opens no microphone from the background, so each brings
+  the app to the front. Opening the app by hand never starts it, and Siri
+  changes nothing while it is already on or a phone call is under way.
 - **The record** is `Documents/events.jsonl` (Files → On My iPhone → Voice
   Operator), timestamped like Voice Operator's hands-free decision log.
 

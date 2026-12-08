@@ -80,6 +80,10 @@ struct HomeView: View {
                 Button { model.copyLastDictation() } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Copy")
+                Button { model.clearLastDictation() } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .padding(.leading, 12)
+                    .accessibilityLabel("Clear")
             }
         }
     }

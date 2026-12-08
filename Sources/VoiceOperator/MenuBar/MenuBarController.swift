@@ -21,6 +21,7 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private let keepMicOpenForWireless = NSMenuItem(title: "Only When Using AirPods (Bluetooth)", action: #selector(toggleKeepMicOpenForWireless), keyEquivalent: "")
     private let macMicrophoneWithHeadsets = NSMenuItem(title: "Use the Mac's Microphone with AirPods (Bluetooth)", action: #selector(toggleMacMicrophoneWithHeadsets), keyEquivalent: "")
     private let echoExperiment = NSMenuItem(title: "Echo Cancellation on Speakers (Experimental)", action: #selector(toggleEchoExperiment), keyEquivalent: "")
+    private let pairPhone = NSMenuItem(title: "Pair a Phone…", action: #selector(pairAPhone), keyEquivalent: "")
     private let stt = NSMenuItem(title: "Recent Dictations", action: nil, keyEquivalent: "")
     private let commands = NSMenuItem(title: "Recent Commands", action: nil, keyEquivalent: "")
     private let cleanupToggle = NSMenuItem(title: "Clean Up Transcripts (Fluid-1 Mini)", action: #selector(toggleCleanup), keyEquivalent: "")
@@ -201,6 +202,9 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         echoExperiment.toolTip = "Off: hands-free does not listen while our voice plays on a speaker the microphone hears. "
             + "On: it listens through echo cancellation, and only \"Control\" cuts in. Headsets are never affected."
         echoExperiment.target = self; menu.addItem(echoExperiment)
+        pairPhone.toolTip = "Copies a link for Voice Operator's phone app, which reaches this Mac over Tailscale. "
+            + "AirDrop or message it to the phone and open it there."
+        pairPhone.target = self; menu.addItem(pairPhone)
         let copyPath = NSMenuItem(title: "Copy Log Path", action: #selector(copyLogPath), keyEquivalent: "")
         copyPath.target = self; menu.addItem(copyPath)
         openAtLogin.target = self; menu.addItem(openAtLogin)
@@ -382,6 +386,23 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     @objc private func toggleTypeInsteadOfPaste() { typeInsteadOfPaste.state = (onToggleTypeInsteadOfPaste?() ?? false) ? .on : .off }
     @objc private func toggleRetypeClipboard() { retypeClipboard.state = (onToggleRetypeClipboard?() ?? false) ? .on : .off }
     @objc private func toggleKeepMicOpen() { keepMicOpen.state = (onToggleKeepMicOpen?() ?? false) ? .on : .off }
+    /// The phone app's pairing link (`PhoneLink`), on the clipboard, with a word on where it goes.
+    @objc private func pairAPhone() {
+        let alert = NSAlert()
+        if let url = HandsFreeService.shared.pairingURL() {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            alert.messageText = "Pairing link copied"
+            alert.informativeText = "Open it on your phone (AirDrop it, or paste it into Voice Operator's app). "
+                + "It carries this Mac's Tailscale address and the token that lets the app in — keep it to yourself."
+        } else {
+            alert.messageText = "Tailscale is not up"
+            alert.informativeText = "The phone app reaches this Mac over Tailscale. Turn Tailscale on and try again."
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
     @objc private func toggleEchoExperiment() {
         echoExperiment.state = (onToggleEchoExperiment?() ?? false) ? .on : .off
     }

@@ -38,6 +38,7 @@ enum SoundEffect: CaseIterable {
     case handsFreeDictationStart    // hands-free began taking words down
     case handsFreeAlwaysListening   // words taken down; the next need no name
     case handsFreeSplitAttention    // words taken down; the next need a name
+    case dictationKept              // "Operator, dictate …": the words are on the clipboard
 
     /// Global playback-speed multiplier for every cue. This lives with the
     /// cue definitions, rather than on the main-actor SoundBank, because the
@@ -130,6 +131,8 @@ enum SoundEffect: CaseIterable {
         case .handsFreeDictationStart: return [(659, 0.08), (0, 0.03), (988, 0.12)]
         case .handsFreeAlwaysListening: return [(988, 0.08), (0, 0.03), (659, 0.12)]
         case .handsFreeSplitAttention: return [(784, 0.06), (0, 0.05), (784, 0.06), (0, 0.05), (1047, 0.20)]
+        // Spaceterm's `dictationKept` sparkle (cues.ts): high, rising, a note left hanging.
+        case .dictationKept: return [(2093, 0.07), (0, 0.02), (2349, 0.07), (0, 0.02), (2637, 0.07), (0, 0.02), (2349, 0.2)]
         }
     }
 
@@ -187,6 +190,7 @@ enum SoundEffect: CaseIterable {
         case .handsFreeDictationStart:  return "Hands-free taking words down"
         case .handsFreeAlwaysListening: return "Hands-free: always listening"
         case .handsFreeSplitAttention:  return "Hands-free: split attention"
+        case .dictationKept:            return "Dictation kept for the clipboard"
         }
     }
 }

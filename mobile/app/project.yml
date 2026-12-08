@@ -1,0 +1,34 @@
+# Voice Operator's phone app (2026-12-07): hands-free, speech for the user,
+# and "Operator, dictate" for the Action button, straight to Voice Operator on
+# the Mac over Tailscale. `xcodegen generate` makes the project; install.sh
+# builds and installs it.
+name: VoiceOperatorMobile
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  VoiceOperatorKit:
+    path: ../../sdk/VoiceOperatorKit
+targets:
+  VoiceOperatorMobile:
+    type: application
+    platform: iOS
+    sources: [VoiceOperator]
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    dependencies:
+      - package: VoiceOperatorKit
+        product: VoiceOperatorAudio
+      - package: VoiceOperatorKit
+        product: VoiceOperatorHandsFree
+      - package: VoiceOperatorKit
+        product: VoiceOperatorSpeech
+    settings:
+      base:
+        INFOPLIST_FILE: VoiceOperator/Info.plist
+        PRODUCT_NAME: Voice Operator
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO

@@ -1,0 +1,106 @@
+import Foundation
+import os
+
+/// Where the user is — at the Mac, or on their phone — and so where speech
+/// for them goes. Voice Operator's to keep, the one answer every consumer
+/// shares (2026-12-07): Spaceterm no longer decides which device "holds"
+/// Control, it speaks to the user and this says where that is.
+///
+/// The last place the user talked from wins:
+/// - a Fn dictation, or words heard hands-free on the Mac's microphone: the Mac;
+/// - Voice Operator's phone app turning hands-free on, or words heard on its
+///   stream: the phone;
+/// - a consumer saying so (`POST /v1/user/here`): Spaceterm, when the user
+///   types to Control at the Mac or taps a microphone button on the phone.
+final class UserWhereabouts: @unchecked Sendable {
+    static let shared = UserWhereabouts()
+
+    enum Place: Equatable, Sendable {
+        case mac
+        /// Voice Operator's phone app, by the device name its speaker connection gave.
+        case phone(String)
+
+        var description: String {
+            switch self {
+            case .mac: "mac"
+            case .phone(let name): "phone:\(name)"
+            }
+        }
+    }
+
+    private let state = OSAllocatedUnfairLock<(place: Place, why: String, since: Date)>(initialState: (.mac, "start", Date()))
+    /// The phone app's speaker connection, when one is up: its device name.
+    private let phoneSpeaker = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var log: (String) -> Void = { Log.log($0) }
+
+    var place: Place { state.withLock { $0.place } }
+
+    func here(_ place: Place, why: String) {
+        let changed = state.withLock { current -> Bool in
+            let changed = current.place != place
+            current = (place, why, Date())
+            return changed
+        }
+        if changed { log("user: on the \(place.description) (\(why))") }
+    }
+
+    /// The phone app's speaker connected (`name`) or went (nil).
+    func phoneSpeakerConnected(_ name: String?) { phoneSpeaker.withLock { $0 = name } }
+
+    /// Where speech for the user plays now: the phone app's speaker when the user is on the phone
+    /// and it is connected, else the Mac.
+    var speechTarget: Place {
+        let place = self.place
+        guard case .phone = place, let speaker = phoneSpeaker.withLock({ $0 }) else { return .mac }
+        return .phone(speaker)
+    }
+
+    /// For `/v1/status`.
+    func snapshot() -> [String: Any] {
+        let (place, why, since) = state.withLock { ($0.place, $0.why, $0.since) }
+        return ["place": place.description, "why": why, "since": Int(since.timeIntervalSince1970 * 1000),
+                "phoneSpeaker": phoneSpeaker.withLock { $0 } ?? NSNull(), "speechTarget": speechTarget.description]
+    }
+
+    /// `"mac"` or `"phone"` from `POST /v1/user/here`; a phone needs its speaker connected to be named.
+    static func parse(_ device: String, phoneSpeaker: String?) -> Place? {
+        switch device {
+        case "mac": return .mac
+        case "phone": return .phone(phoneSpeaker ?? "phone")
+        default: return nil
+        }
+    }
+
+    func parse(_ device: String) -> Place? { Self.parse(device, phoneSpeaker: phoneSpeaker.withLock { $0 }) }
+}
+
+/// Speech for the user, wherever they are (`UserWhereabouts.speechTarget`): the
+/// phone app's speaker, or the Mac's speakers. `client` is the consumer
+/// speaking, for its voice and for cut-ins.
+enum UserSpeech {
+    /// The client name Voice Operator's phone app gives its speaker connection.
+    static let phoneClient = "voiceoperator"
+
+    enum Outcome {
+        case device(DeviceSpeech.Speak)
+        case mac(SpeechJobManager.Result?)
+    }
+
+    static func speak(parts: [SpeechJobManager.Part], client: String?) async -> Outcome {
+        if case .phone(let device) = UserWhereabouts.shared.speechTarget {
+            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device)
+            if case .accepted = spoken { return .device(spoken) }
+            // Gone between the check and the call: the Mac instead.
+        }
+        return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client))
+    }
+
+    /// The job's id, wherever it went.
+    static func id(_ outcome: Outcome) -> String? {
+        switch outcome {
+        case .device(.accepted(let result)): return result.id
+        case .device: return nil
+        case .mac(let result): return result?.id
+        }
+    }
+}

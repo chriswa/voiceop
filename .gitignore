@@ -11,3 +11,4 @@ __pycache__/
 config.json
 .build-number
 mobile/spike/Local.xcconfig
+mobile/app/Local.xcconfig

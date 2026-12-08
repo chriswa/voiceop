@@ -1,0 +1,297 @@
+import Foundation
+import UIKit
+import VoiceOperatorAudio
+import VoiceOperatorHandsFree
+
+/**
+ * Voice Operator on the phone: the microphone, hands-free and speech for the
+ * user, straight to Voice Operator on the Mac (2026-12-07). Two connections,
+ * each Voice Operator's hands-free protocol over Tailscale:
+ *
+ * - the **stream**, hands-free's audio, as Voice Operator's own source
+ *   (client `operator`): what is heard goes to whichever agent it is for;
+ * - the **speaker**, speech for the user while they are on the phone
+ *   (client `voiceoperator`), which also keeps the app awake in the background
+ *   (`SpeakerSession` holds the engine up) — and answers `info`, for the
+ *   screen's agents and phrases.
+ *
+ * Main actor only; `shared` because App Intents and the URL handler reach it.
+ */
+@MainActor
+final class AppModel: ObservableObject, VoiceAudioEngineHost {
+    static let shared = AppModel()
+
+    struct Agent: Identifiable, Equatable {
+        var id: String { client }
+        let client: String
+        let name: String
+        let words: [String]
+        let description: String?
+    }
+
+    struct Phrase: Identifiable, Equatable {
+        var id: String { say }
+        let say: String
+        let does: String
+    }
+
+    @Published private(set) var mac: PairedMac?
+    @Published private(set) var streamConnected = false
+    @Published private(set) var speakerConnected = false
+    @Published private(set) var handsFreeOn = false
+    /// Voice Operator's hands-free phase on this stream: off, listening, hearing, sending.
+    @Published private(set) var phase = "off"
+    @Published private(set) var focus: String?
+    @Published private(set) var locked = false
+    @Published private(set) var agents: [Agent] = []
+    @Published private(set) var phrases: [Phrase] = []
+    @Published private(set) var userPlace = ""
+    @Published private(set) var lastDictation: String? = LastDictation.text
+    @Published var stayAwake: Bool {
+        didSet {
+            UserDefaults.standard.set(stayAwake, forKey: "stayAwake")
+            stayAwake ? speaker.start() : speaker.stop()
+        }
+    }
+
+    let engine = VoiceAudioEngine(badStateDefaultsKey: "voiceoperator.badState")
+    private let handsFree: HandsFreeSession
+    private let speaker: SpeakerSession
+    private let streamLink = MacLink(label: "stream")
+    private let speakerLink = MacLink(label: "speaker")
+    let record = EventRecord()
+    /// The name Voice Operator knows this phone by, for its speech and its stream alike.
+    let deviceName = UIDevice.current.name
+    private var infoTimer: Timer?
+
+    private init() {
+        stayAwake = UserDefaults.standard.object(forKey: "stayAwake") as? Bool ?? true
+        handsFree = HandsFreeSession(engine: engine)
+        speaker = SpeakerSession(engine: engine, client: "voiceoperator", device: UIDevice.current.name)
+        engine.host = self
+
+        streamLink.log = { [record] in record.log($0) }
+        speakerLink.log = { [record] in record.log($0) }
+        handsFree.sendLine = { [weak self] in self?.streamLink.send($0) }
+        handsFree.onRawEvent = { [weak self] in self?.handsFreeLine($0) }
+        streamLink.onOpen = { [weak self] in
+            self?.streamConnected = true
+            self?.handsFree.transportOpened()
+        }
+        streamLink.onClose = { [weak self] in
+            self?.streamConnected = false
+            self?.handsFree.transportClosed()
+        }
+        streamLink.onLine = { [weak self] in self?.handsFree.receive(line: $0) }
+
+        speaker.sendLine = { [weak self] in self?.speakerLink.send($0) }
+        speakerLink.onOpen = { [weak self] in
+            self?.speakerConnected = true
+            self?.speaker.transportOpened()
+            self?.askInfo()
+        }
+        speakerLink.onClose = { [weak self] in
+            self?.speakerConnected = false
+            self?.speaker.transportClosed()
+        }
+        speakerLink.onLine = { [weak self] line in
+            if line.contains("\"type\":\"info\"") { self?.info(line) } else { self?.speaker.receive(line: line) }
+        }
+
+        if stayAwake { speaker.start() }
+        mac = PairedMac.load()
+        if let mac { connect(mac) }
+        record.write("launch", ["paired": mac != nil, "stayAwake": stayAwake, "device": deviceName])
+        observeApp()
+    }
+
+    // MARK: - Pairing
+
+    /// `voiceoperator://pair?…` from the Mac's menu, or `voiceoperator://hands-free` from another app.
+    func open(_ url: URL) {
+        if let paired = PairedMac(url: url) {
+            paired.save()
+            mac = paired
+            record.write("paired", ["host": paired.host, "name": paired.name])
+            connect(paired)
+            return
+        }
+        if url.scheme == "voiceoperator", url.host == "hands-free" {
+            setHandsFree(true, why: "asked by another app")
+        }
+    }
+
+    func unpair() {
+        setHandsFree(false, why: "unpaired")
+        streamLink.disconnect()
+        speakerLink.disconnect()
+        PairedMac.forget()
+        mac = nil
+        agents = []
+        phrases = []
+    }
+
+    private func connect(_ mac: PairedMac) {
+        streamLink.connect(to: mac)
+        speakerLink.connect(to: mac)
+    }
+
+    // MARK: - Hands-free
+
+    func setHandsFree(_ on: Bool, why: String) {
+        guard on != handsFreeOn else { return }
+        handsFreeOn = on
+        record.write("hands-free", ["on": on, "why": why])
+        if on {
+            handsFree.start(client: "operator", device: deviceName)
+        } else {
+            handsFree.stop()
+        }
+    }
+
+    /// Every line Voice Operator sends on the stream, as it sent it.
+    private func handsFreeLine(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let type = message["type"] as? String else { return }
+        switch type {
+        case "state":
+            phase = message["phase"] as? String ?? phase
+            focus = message["focus"] as? String
+            locked = message["locked"] as? Bool ?? false
+            askInfo()
+        case "cue":
+            if let name = message["name"] as? String { Cues.play(name, on: engine) }
+        case "dictation-kept":
+            if let text = message["text"] as? String { keep(text) }
+        case "session-ended":
+            let why = message["why"] as? String ?? "?"
+            record.write("hands-free-ended", ["why": why])
+            phase = "off"
+            // Off at the Mac's word ("Operator, turn off hands-free", idle): the switch follows.
+            if why != "replaced" { handsFreeOn = false; handsFree.stop() }
+        default:
+            break
+        }
+    }
+
+    // MARK: - "Operator, dictate …"
+
+    /// Kept for the Action button's shortcut (iOS lets no app set the clipboard from the
+    /// background), and copied at once when the app is in front.
+    private func keep(_ text: String) {
+        LastDictation.text = text
+        lastDictation = text
+        Cues.play("dictationKept", on: engine)
+        if UIApplication.shared.applicationState == .active { UIPasteboard.general.string = text }
+        record.write("dictation-kept", ["chars": text.count])
+    }
+
+    func copyLastDictation() {
+        guard let text = LastDictation.text else { return }
+        UIPasteboard.general.string = text
+        Cues.play("dictationCopied", on: engine)
+    }
+
+    // MARK: - What the screen lists
+
+    private func askInfo() {
+        speakerLink.send(MacLink.json(["type": "info"]))
+    }
+
+    private func info(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        agents = (message["agents"] as? [[String: Any]] ?? []).compactMap { a in
+            guard let client = a["client"] as? String else { return nil }
+            return Agent(client: client, name: a["name"] as? String ?? client, words: a["words"] as? [String] ?? [],
+                         description: a["description"] as? String)
+        }
+        phrases = (message["phrases"] as? [[String: String]] ?? []).compactMap { p in
+            guard let say = p["say"], let does = p["does"] else { return nil }
+            return Phrase(say: say, does: does)
+        }
+        if let attention = message["attention"] as? [String: Any], !handsFreeOn {
+            focus = attention["focus"] as? String
+            locked = attention["locked"] as? Bool ?? false
+        }
+        if let user = message["user"] as? [String: Any] { userPlace = user["place"] as? String ?? "" }
+    }
+
+    /// The agent's spoken name for a client: "Control" for spaceterm.
+    func name(of client: String?) -> String? {
+        guard let client else { return nil }
+        return agents.first { $0.client == client }?.name ?? client.capitalized
+    }
+
+    // MARK: - The app coming and going
+
+    private func observeApp() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.record.write("app-active", [:])
+                self.streamLink.nudge()
+                self.speakerLink.nudge()
+                self.askInfo()
+                self.infoTimer?.invalidate()
+                self.infoTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.askInfo() }
+                }
+            }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.record.write("app-background", [:])
+                self?.infoTimer?.invalidate()
+                self?.infoTimer = nil
+            }
+        }
+    }
+
+    // MARK: - VoiceAudioEngineHost
+
+    func engine(_ e: VoiceAudioEngine, captured pcm16k: Data) {}
+    func engine(_ e: VoiceAudioEngine, state: [String: Any]) {}
+    func engine(_ e: VoiceAudioEngine, speech: [String: Any]) {}
+    func engine(_ e: VoiceAudioEngine, log message: String) { record.log(message) }
+    func engine(_ e: VoiceAudioEngine, record kind: String, detail: [String: Any]) { record.write(kind, detail) }
+    var pageMicrophoneCaptureIdle: Bool { true }
+}
+
+/// The last "Operator, dictate …", for the Action button's shortcut (`GetLastDictationIntent`).
+enum LastDictation {
+    private static let key = "lastDictation"
+    static var text: String? {
+        get { UserDefaults.standard.string(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
+/// The app's audio and lifecycle record, `Documents/events.jsonl`: timestamped to line up with
+/// Voice Operator's hands-free decision log on the Mac.
+@MainActor
+final class EventRecord {
+    private let handle: FileHandle?
+    private static let iso: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    init() {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("events.jsonl")
+        if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
+        handle = try? FileHandle(forWritingTo: url)
+        _ = try? handle?.seekToEnd()
+    }
+
+    func write(_ kind: String, _ detail: [String: Any]) {
+        let line: [String: Any] = ["t": Self.iso.string(from: Date()), "kind": kind, "detail": detail]
+        guard JSONSerialization.isValidJSONObject(line), let data = try? JSONSerialization.data(withJSONObject: line) else { return }
+        handle?.write(data + Data("\n".utf8))
+    }
+
+    func log(_ message: String) { write("log", ["message": message]) }
+}

@@ -8,11 +8,14 @@ import os
 ///
 /// - "Operator, list agents" (or "who's here") is answered at once, with no
 ///   model: just the other consumers' names.
+/// - "Operator, dictate …" keeps the rest for the clipboard, where the user is
+///   (`HandsFreeService.keepDictation`), and says nothing.
 /// - Anything else goes to Haiku (`ClaudeSummarizer.askHaiku`) with every
 ///   consumer's description, for a sentence or two back.
 ///
-/// It speaks on the Mac in its own voice, tagged as itself, so a cut-in over it
-/// reaches it and it stops.
+/// It speaks where the user is (`UserSpeech`) — the Mac, or Voice Operator's
+/// phone app — in its own voice, tagged as itself, so a cut-in over it reaches it
+/// and it stops.
 final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     static let name = "operator"
 
@@ -20,6 +23,8 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     var agents: () -> [(name: String, description: String?)] = { [] }
     /// The spoken name of the consumer the user is always listening to; nil in split attention.
     var attention: () -> String? = { nil }
+    /// Words "Operator, dictate …" kept for the clipboard, where the user is (set by `HandsFreeService`).
+    var keepDictation: (String) -> Void = { _ in }
     /// Turns hands-free off on every source (set by `HandsFreeService`, run on its queue).
     var turnOffHandsFree: () -> Void = {}
     /// The voice `HandsFreeVoices` gave it.
@@ -36,6 +41,10 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
             if Self.turnsHandsFreeOff(body, command: message["command"] as? String, addressed: message["trigger"] is String) {
                 speak("Hands-free off.")
                 turnOffHandsFree()
+                return
+            }
+            if let dictated = HandsFreePhrases.dictated(body) {
+                if !dictated.isEmpty { keepDictation(dictated) }
                 return
             }
             if let command = message["command"] as? String {
@@ -114,13 +123,20 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     private func speak(_ text: String) {
         let voice = voice
         Task { [weak self] in
-            let result = await SpeechJobManager.shared.enqueue(parts: [.init(text: text, voice: voice)], client: Self.name)
-            self?.job.withLock { $0 = result?.id }
+            // Wherever the user is: the phone app's speaker, or the Mac's (`UserSpeech`).
+            let outcome = await UserSpeech.speak(parts: [.init(text: text, voice: voice)], client: Self.name)
+            self?.job.withLock { $0 = UserSpeech.id(outcome) }
         }
     }
 
     private func stop(heardUntil: Date?) {
         guard let id = job.withLock({ id in defer { id = nil }; return id }) else { return }
-        Task { _ = await SpeechJobManager.shared.cancel(id: id, heardUntil: heardUntil) }
+        Task {
+            if DeviceSpeech.owns(id) {
+                _ = await DeviceSpeech.shared.cancel(id: id, heardUntil: heardUntil.map { $0.timeIntervalSince1970 * 1000 })
+            } else {
+                _ = await SpeechJobManager.shared.cancel(id: id, heardUntil: heardUntil)
+            }
+        }
     }
 }

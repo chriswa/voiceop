@@ -151,6 +151,7 @@ final class SpeechHTTPService: @unchecked Sendable {
             guard let snapshot else { return .init(status: 503, object: ["error": "status_unavailable"]) }
             var object = await snapshot().object
             object["hands_free"] = HandsFreeService.shared.snapshot()
+            object["user"] = UserWhereabouts.shared.snapshot()
             return .init(status: 200, object: object)
         }
         // Ask the app to restart itself. Immediate when idle (200); deferred until
@@ -238,14 +239,39 @@ final class SpeechHTTPService: @unchecked Sendable {
                 return .init(status: 502, object: ["error": "synthesis_failed", "detail": "\(error)"])
             }
         }
+        // Where the user is, as a consumer saw it: `{"device":"mac"|"phone"}` — Spaceterm, when the user
+        // types to Control at the Mac or taps a microphone button on the phone (`UserWhereabouts`).
+        if r.method == "POST", r.path == "/v1/user/here" {
+            guard let o = try? JSONSerialization.jsonObject(with: r.body) as? [String: Any],
+                  let device = o["device"] as? String, let place = UserWhereabouts.shared.parse(device) else {
+                return .init(status: 400, object: ["error": "invalid_device", "detail": "device: \"mac\" or \"phone\""])
+            }
+            UserWhereabouts.shared.here(place, why: (o["why"] as? String) ?? "said by a consumer")
+            return .init(status: 200, object: UserWhereabouts.shared.snapshot())
+        }
+        if r.method == "GET", r.path == "/v1/user" {
+            return .init(status: 200, object: UserWhereabouts.shared.snapshot())
+        }
         if r.method == "POST", r.path == "/v1/speech" {
             let parts: [SpeechJobManager.Part]
+            // `device: "@user"`: wherever the user is (`UserSpeech`) — the phone app, or here.
+            let toUser = Self.deviceTarget(r.body)?.device == Self.userDevice
             // `client` alone (no `device`): a hands-free consumer speaking here — in its voice, and cut off for it.
-            let client = Self.deviceTarget(r.body) == nil ? Self.speakingClient(r.body) : nil
+            let client = Self.deviceTarget(r.body) == nil || toUser ? Self.speakingClient(r.body) : nil
             switch SpeechRequestBody.parts(from: r.body,
                                            defaultVoice: client.flatMap(HandsFreeVoices.shared.voice(for:)) ?? SpeechRequestBody.defaultVoice) {
             case .success(let parsed): parts = parsed
             case .failure(let rejection): return .init(status: rejection.status, object: rejection.object)
+            }
+            if toUser, !ServiceMode.isService {
+                switch await UserSpeech.speak(parts: parts, client: client) {
+                case .device(.accepted(let result)): return .init(status: 202, object: object(result))
+                case .device: return .init(status: 503, object: ["error": "speech_unavailable"])
+                case .mac(let result):
+                    guard let result else { return .init(status: 503, object: ["error": "speech_unavailable"]) }
+                    if result.error == "speech_muted" { return .init(status: 503, object: ["error": "speech_muted"]) }
+                    return .init(status: 202, object: object(result))
+                }
             }
             // Speech for a device that plays it itself (`DeviceSpeech`), named by its client and device.
             if let device = Self.deviceTarget(r.body) {
@@ -367,6 +393,9 @@ final class SpeechHTTPService: @unchecked Sendable {
               let client = o["client"] as? String, !client.isEmpty else { return nil }
         return client
     }
+
+    /// `device` on `POST /v1/speech` meaning "wherever the user is".
+    static let userDevice = "@user"
 
     static func deviceTarget(_ body: Data) -> (client: String, device: String)? {
         guard let o = try? JSONSerialization.jsonObject(with: body) as? [String: Any],

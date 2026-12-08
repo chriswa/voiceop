@@ -225,6 +225,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         hotkey.onStart = { [weak self] mode, trace in self?.arbiter.beginDictation(mode: mode, trace: trace) }
         hotkey.onStop = { [weak self] in self?.arbiter.endDictation(context: Self.frontmostContext()) }
+        // Ctrl+Fn turns hands-free on the Mac's microphone on or off; its key-up ends nothing.
+        arbiter.onHandsFreeChord = { [weak self] in
+            self?.hotkey.dictationEndedElsewhere()
+            HandsFreeService.shared.toggleMacByUser()
+        }
         // The microphone stalled: a dictation stops there and then, before the
         // user loses any more of what they are saying (see AudioRecorder.checkDelivery).
         arbiter.onMicrophoneDelivery = { [weak self] delivery in

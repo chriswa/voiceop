@@ -46,6 +46,9 @@ final class AudioArbiter {
     var onHistoryChanged: (() -> Void)?
     var onCommand: ((String, DictationContext) -> Void)?
     var onDictationBegan: (() -> Void)?
+    /// Ctrl+Fn: hands-free on the Mac on or off, in place of the command mode it used to start
+    /// (2026-12-07). The dictation the chord began is dropped unheard.
+    var onHandsFreeChord: (() -> Void)?
     var onDictationEnded: (() -> Void)?
     /// The microphone's stall watchdog, on the main thread — see
     /// `AudioRecorder.checkDelivery`.
@@ -253,6 +256,8 @@ final class AudioArbiter {
 
     func beginDictation(mode decision: DictationModeDecision, trace: DictationTrace = DictationTrace()) {
         guard !recorder.isRecording else { return }
+        // A Fn dictation says the user is at the Mac: speech for them plays here (`UserWhereabouts`).
+        UserWhereabouts.shared.here(.mac, why: "a Fn dictation")
         // The last dictation's unmute is still waiting for its headset to switch
         // back: do it now, or this dictation's mute would save "muted" as the
         // user's own setting, and nothing would ever unmute it.
@@ -311,6 +316,10 @@ final class AudioArbiter {
         decision.whenResolved { [weak self] mode in
             trace.note("mode=\(mode.rawValue)@\(Int(trace.elapsedMS))ms")
             guard let self, self.live === live else { return }
+            if mode == .command {
+                self.chordInsteadOfDictation(live)
+                return
+            }
             self.onStatus?(mode.listeningStatus)
         }
 
@@ -364,6 +373,24 @@ final class AudioArbiter {
     /// Tear a dictation down before it ever produced anything — the capture graph
     /// was invalid, or the device failed to come up. Idempotent, and a no-op once
     /// some later dictation has taken over.
+    /// Ctrl+Fn was the hands-free chord, not a dictation: the microphone closed, nothing sent or
+    /// pasted, and hands-free toggled (`onHandsFreeChord`).
+    private func chordInsteadOfDictation(_ live: LiveDictation) {
+        guard self.live === live else { return }
+        self.live = nil
+        live.pump?.invalidate()
+        live.pump = nil
+        live.deviceWatch?.stop()
+        _ = try? recorder.stop()
+        cancelStream(live)
+        live.trace.note("Ctrl+Fn: the hands-free chord, not a dictation")
+        live.trace.flush()
+        onTranscriptStyle?(.normal)
+        muter.restore()
+        finishDictation()
+        onHandsFreeChord?()
+    }
+
     private func abandonDictation(_ live: LiveDictation, reason: String) {
         guard self.live === live else { return }
         Log.log("dictation: \(reason)")

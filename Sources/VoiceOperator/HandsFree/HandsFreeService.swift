@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Network
 
@@ -68,6 +69,12 @@ final class HandsFreeService: @unchecked Sendable {
     private var macLookOrder = 0
 
     private var listener: NWListener?
+    /// Voice Operator's phone app's way in, over Tailscale (`PhoneLink`); nil until Tailscale is up.
+    private var phoneListener: NWListener?
+    private var phoneListenerHost: String?
+    /// The consumer the user was last always listening to, not Operator: where a phone app's
+    /// hands-free starts when nothing else says (`initialAttention`).
+    private var lastFocus: String?
     private var connections: [ObjectIdentifier: Connection] = [:]
     /// Registered clients by name: their control connection and trigger word.
     private var clients: [String: Client] = [:]
@@ -194,9 +201,13 @@ final class HandsFreeService: @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
+        queue.async { [weak self] in self?.startPhoneListener() }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 30, repeating: 30)
-        timer.setEventHandler { [weak self] in self?.dropIdleSessions() }
+        timer.setEventHandler { [weak self] in
+            self?.dropIdleSessions()
+            self?.startPhoneListener()
+        }
         timer.resume()
         idleTimer = timer
         // Operator answers on the Mac's speakers, which service mode never plays on.
@@ -208,6 +219,7 @@ final class HandsFreeService: @unchecked Sendable {
                         .map { (name: $0.words[0].capitalized, description: $0.description) }
                 }
                 operatorAgent.turnOffHandsFree = { [weak self] in self?.turnOffByUser() }
+                operatorAgent.keepDictation = { [weak self] text in self?.keepDictation(text) }
                 operatorAgent.attention = { [weak self] in
                     guard let self, let focus = engines.first?.focus else { return nil }
                     return clients[focus]?.words.first?.capitalized ?? focus
@@ -276,6 +288,71 @@ final class HandsFreeService: @unchecked Sendable {
 
     // MARK: - Connections
 
+    /// Listen for the phone app on the Mac's Tailscale address, once Tailscale is up; again when
+    /// the address changes or the listener failed. On `queue`, every 30 s.
+    private func startPhoneListener() {
+        guard !ServiceMode.isService else { return }
+        let host = PhoneLink.tailscaleAddress()
+        if let phoneListener, host == phoneListenerHost, phoneListener.state != .cancelled { return }
+        phoneListener?.cancel()
+        phoneListener = nil
+        phoneListenerHost = nil
+        guard let host, let port = NWEndpoint.Port(rawValue: PhoneLink.port) else { return }
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(host), port: port)
+        parameters.allowLocalEndpointReuse = true
+        guard let listener = try? NWListener(using: parameters) else {
+            Log.log("hands-free: cannot listen for the phone app on \(host):\(PhoneLink.port)")
+            return
+        }
+        listener.newConnectionHandler = { [weak self] nw in
+            guard let self else { return }
+            let connection = Connection(nw, queue: queue)
+            connection.authenticated = false
+            queue.async { self.accept(connection) }
+        }
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+            switch state {
+            case .ready: Log.log("hands-free: listening for the phone app on \(host):\(PhoneLink.port)")
+            case .failed(let error):
+                Log.log("hands-free: the phone app's listener failed: \(error)")
+                self?.queue.async {
+                    guard let self, self.phoneListener === listener else { return }
+                    self.phoneListener?.cancel()
+                    self.phoneListener = nil
+                }
+            default: break
+            }
+        }
+        listener.start(queue: queue)
+        phoneListener = listener
+        phoneListenerHost = host
+    }
+
+    /// "Operator, dictate …": on the phone, its app keeps the words for the Action button (iOS lets
+    /// no app set the clipboard from the background); at the Mac, the clipboard. On `queue`.
+    private func keepDictation(_ text: String) {
+        if case .phone(let device) = UserWhereabouts.shared.place,
+           let session = streams.values.first(where: { $0.client == OperatorAgent.name && $0.device == device }),
+           let connection = session.connection {
+            connection.send(["type": "dictation-kept", "text": text])
+            Log.log("hands-free: \(text.count) chars dictated, kept on \(device)")
+            return
+        }
+        DispatchQueue.main.async {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        DispatchQueue.main.async { SoundEffect.dictationKept.play() }
+        Log.log("hands-free: \(text.count) chars dictated, on the Mac's clipboard")
+    }
+
+    /// The link that pairs the phone app with this Mac, if Tailscale is up.
+    func pairingURL() -> URL? {
+        guard let host = PhoneLink.tailscaleAddress() else { return nil }
+        return PhoneLink.pairingURL(host: host, token: PhoneLink.token(), name: Foundation.Host.current().localizedName ?? "Mac")
+    }
+
     private func accept(_ connection: Connection) {
         connections[ObjectIdentifier(connection)] = connection
         connection.onMessage = { [weak self, weak connection] message in
@@ -294,6 +371,19 @@ final class HandsFreeService: @unchecked Sendable {
             connection.send(["type": "error", "error": "no_type"])
             return
         }
+        // The phone app's connections, over Tailscale, say the token before anything else.
+        if !connection.authenticated {
+            if type == "auth", let given = message["token"] as? String, PhoneLink.matches(given, token: PhoneLink.token()) {
+                connection.authenticated = true
+                connection.send(["type": "authenticated"])
+            } else {
+                Log.log("hands-free: a phone connection without the token — closed")
+                connection.send(["type": "refused", "error": "auth", "detail": "say {\"type\":\"auth\",\"token\":…} first"])
+                connection.close()
+            }
+            return
+        }
+        if type == "info" { connection.send(info()); return }
         if type == "hello" { hello(message, from: connection); return }
         guard let role = connection.role else {
             connection.send(["type": "error", "error": "hello_first"])
@@ -377,7 +467,14 @@ final class HandsFreeService: @unchecked Sendable {
             guard let registered = clients[client], !engines.isEmpty, engines.first?.focus == nil else { return }
             let name = registered.words.first?.capitalized ?? client
             let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
-            Task { _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(name) out.", voice: voice)], client: client, signOff: true) }
+            Task {
+                // Where the user is: on the phone, its app plays it (no sign-off chime there).
+                if case .phone = UserWhereabouts.shared.speechTarget {
+                    _ = await UserSpeech.speak(parts: [.init(text: "\(name) out.", voice: voice)], client: client)
+                } else {
+                    _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(name) out.", voice: voice)], client: client, signOff: true)
+                }
+            }
         }
     }
 
@@ -394,10 +491,40 @@ final class HandsFreeService: @unchecked Sendable {
 
     /// Every source follows the user's attention, which is theirs, not a source's.
     private func follow(_ focus: String?, why: String, except source: HandsFreeEngine?) {
+        noteFocus(focus)
         for engine in engines where engine !== source { engine.setFocus(focus, why: why) }
     }
 
     private var engines: [HandsFreeEngine] { (mac.map { [$0.engine] } ?? []) + streams.values.map(\.engine) }
+
+    private func noteFocus(_ focus: String?) {
+        if let focus, focus != OperatorAgent.name { lastFocus = focus }
+    }
+
+    /// Where a phone app's hands-free starts: what a moment-ago lost stream from it left
+    /// (`lostAttention`), else what another source has now, else always listening to whoever the
+    /// user was last always listening to, else split attention.
+    private func initialAttention(lost: HandsFreeEngine.Attention?, for engine: HandsFreeEngine) -> HandsFreeEngine.Attention {
+        if let lost { return lost }
+        if let other = engines.first(where: { $0 !== engine }) { return .init(focus: other.focus, locked: other.locked) }
+        return .init(focus: lastFocus.flatMap { clients[$0] != nil ? $0 : nil }, locked: false)
+    }
+
+    /// `{"type":"info"}`, from any authenticated connection: who is listening, under which words,
+    /// what can be said, and where the user's attention is — for the phone app's screen.
+    private func info() -> [String: Any] {
+        let agents: [[String: Any]] = clients.values.sorted { $0.name < $1.name }.map { client in
+            var agent: [String: Any] = ["client": client.name, "words": client.words,
+                                        "name": client.words.first?.capitalized ?? client.name]
+            if let description = client.description { agent["description"] = description }
+            return agent
+        }
+        let engine = engines.first
+        return ["type": "info", "agents": agents, "phrases": HandsFreePhrases.spokenGuide,
+                "attention": ["focus": engine?.focus.map { $0 as Any } ?? NSNull(), "locked": engine?.locked ?? false,
+                              "on": !engines.isEmpty],
+                "user": UserWhereabouts.shared.snapshot()]
+    }
 
     private func hello(_ message: [String: Any], from connection: Connection) {
         func refuse(_ error: String, _ detail: String) {
@@ -425,6 +552,7 @@ final class HandsFreeService: @unchecked Sendable {
             connection.speaker = DeviceSpeech.shared.connect(client: name, device: device) { [weak connection] message in
                 queue.async { connection?.send(message) }
             }
+            if name == UserSpeech.phoneClient { UserWhereabouts.shared.phoneSpeakerConnected(device) }
             connection.send(["type": "welcome", "protocol": Self.protocolVersion])
             return
         }
@@ -528,6 +656,10 @@ final class HandsFreeService: @unchecked Sendable {
             if let session = connection.session { suspend(session) }
         case .speaker:
             if let token = connection.speaker { DeviceSpeech.shared.disconnect(token) }
+            if connection.client == UserSpeech.phoneClient,
+               !connections.values.contains(where: { $0.role == .speaker && $0.client == UserSpeech.phoneClient }) {
+                UserWhereabouts.shared.phoneSpeakerConnected(nil)
+            }
         case nil:
             break
         }
@@ -571,6 +703,9 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: \(client) took the Mac's microphone")
         }
         let engine = makeEngine(owner: client, words: registered.words, sessionKey: "mac") { [weak self] outgoing in
+            if case .transcript(let text, _, _, _, _, _, _) = outgoing.event, !text.isEmpty {
+                UserWhereabouts.shared.here(.mac, why: "words on the Mac's microphone")
+            }
             self?.deliverMac(outgoing)
         }
         engine.sourceState = { [weak self] in self?.macState() ?? .init() }
@@ -586,7 +721,12 @@ final class HandsFreeService: @unchecked Sendable {
                 engine.push(self.macAudio(Self.samples(data), hostTime: hostTime))
             }
         })
-        engine.sourceStarted()
+        if client == OperatorAgent.name {
+            UserWhereabouts.shared.here(.mac, why: "hands-free on the Mac")
+            engine.sourceStarted(restoring: initialAttention(lost: nil, for: engine))
+        } else {
+            engine.sourceStarted()
+        }
         sendMacSetup()
     }
 
@@ -714,10 +854,17 @@ final class HandsFreeService: @unchecked Sendable {
         for other in streams.values where other.client == client { end(other, why: "replaced") }
         let id = UUID().uuidString.lowercased()
         var session: StreamSession?
+        // Voice Operator's own phone app streams as Operator: the device's source, no consumer's. Its
+        // words go to whichever consumer they are for, Operator's own included, never back to the phone.
+        let deviceOwned = client == OperatorAgent.name
+        let device = connection.device
         let engine = makeEngine(owner: client, words: registered.words, sessionKey: id) { [weak self] outgoing in
             guard let self, let session else { return }
+            if deviceOwned, case .transcript(let text, _, _, _, _, _, _) = outgoing.event, !text.isEmpty {
+                UserWhereabouts.shared.here(.phone(device), why: "words on the phone")
+            }
             // The owner's on its stream; another consumer's words on its control connection.
-            if let target = outgoing.client, target != session.client {
+            if let target = outgoing.client, target != session.client || deviceOwned {
                 self.clients[target]?.connection.send(Self.wire(outgoing.event))
             } else {
                 session.connection?.send(Self.wire(outgoing.event))
@@ -743,7 +890,13 @@ final class HandsFreeService: @unchecked Sendable {
         if let restoring {
             Log.log("hands-free: \(connection.device) was lost a moment ago — back to \(restoring.locked ? "locked" : restoring.focus.map { "always listening to \($0)" } ?? "split attention")")
         }
-        engine.sourceStarted(restoring: restoring)
+        if deviceOwned {
+            let attention = initialAttention(lost: restoring, for: engine)
+            UserWhereabouts.shared.here(.phone(device), why: "hands-free on the phone")
+            engine.sourceStarted(restoring: attention)
+        } else {
+            engine.sourceStarted(restoring: restoring)
+        }
         sendSetup(created)
     }
 
@@ -963,6 +1116,22 @@ final class HandsFreeService: @unchecked Sendable {
 
     /// The user said "Operator, stop listening": every source off, and (as after idling) clients
     /// don't turn the Mac's microphone back on by themselves. The words just said finish first.
+    /// Ctrl+Fn on the Mac: hands-free on its microphone off if it is on, else on — as Voice
+    /// Operator's own source, Operator's, like the phone app's: words go to whichever consumer they
+    /// are for, and attention starts where it was (`initialAttention`). From any thread.
+    func toggleMacByUser() {
+        queue.async { [self] in
+            if let mac {
+                Log.log("hands-free: Ctrl+Fn — off on the Mac")
+                stopClient(mac.engine.owner, why: "user", finishing: true)
+            } else {
+                Log.log("hands-free: Ctrl+Fn — on, on the Mac")
+                idleOff = false
+                startMac(OperatorAgent.name)
+            }
+        }
+    }
+
     private func turnOffByUser() {
         queue.asyncAfter(deadline: .now() + 1.5) { [self] in
             Log.log("hands-free: the user turned it off (\"Operator, stop listening\")")
@@ -1195,6 +1364,9 @@ fileprivate final class Connection: HandsFreeClientLink, @unchecked Sendable {
     var speaker: Int?
     var onMessage: (([String: Any]) -> Void)?
     var onClose: (() -> Void)?
+    /// Said the token, or needs none: a Unix-socket connection is this user's own; the phone
+    /// app's, over Tailscale, starts false (`PhoneLink`).
+    var authenticated = true
     private var buffer = Data()
     private var closed = false
 

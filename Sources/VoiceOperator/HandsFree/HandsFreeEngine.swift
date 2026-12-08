@@ -264,13 +264,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// Always listening, to a consumer listening here, and not locked.
     private var conversation: Bool { !locked && (focus.map { consumers[$0] != nil } ?? false) }
     private var checking = 0
-    /// Speech not for anyone (or dropped while locked), followed to its end so the history (`heard`)
-    /// gets all of it, not only the second or so its check heard (December 7: "Hey, when we…" and
-    /// nothing more). Its audio so far, and how long it has been quiet.
-    private var ignored: (pcm: [Int16], frames: Int, quietFrames: Int, outcome: String, firstHeard: String)?
-    /// Quiet (about half a second) that ends ignored speech; and a minute at most of it.
-    static let ignoredEndFrames = 16
-    static let ignoredMaxSamples = HandsFreeAudio.sampleRate * 60
     /// Why the listener stands aside, while it does.
     private var standingAside: StandAside?
     /// Listening through our own voice (`SourceState.throughEcho`), as of the last frame.
@@ -482,7 +475,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     func sourceStopped(final: Bool) {
         guard live || final else { return }
         live = false
-        ignored = nil
         if final { stopping?.timer.cancel(); stopping = nil }
         deafTimer?.cancel()
         // What was said before it went is sent (December 7: a phone app replaced mid-dictation lost
@@ -644,7 +636,6 @@ final class HandsFreeEngine: @unchecked Sendable {
             deps.record("listening-again", [:])
             listener.resume()
         }
-        followIgnored(frame.pcm)
         for candidate in listener.push([frame]) {
             // Always listening any words will do; otherwise they must start with a consumer's word.
             // Through our own voice too: any words interrupt, and what leaks through is told from the user
@@ -702,13 +693,8 @@ final class HandsFreeEngine: @unchecked Sendable {
             emit(nil, .notTrigger(heard: heard, throughEcho: throughEcho, echo: echoRejected))
         }
         if !match, !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let outcome = lockedOut ? "locked" : echoRejected ? "echo" : "ignored"
-            if ignored == nil, phase == .listening, live, outcome != "echo" {
-                // Followed to its end, then heard whole (`followIgnored`).
-                ignored = (listener.audioSince(candidate.start), 0, 0, outcome, heard)
-            } else {
-                emit(nil, .heard(text: heard, outcome: outcome, client: nil))
-            }
+            // Only the second or so its check heard: speech for nobody is not transcribed further.
+            emit(nil, .heard(text: heard, outcome: lockedOut ? "locked" : echoRejected ? "echo" : "ignored", client: nil))
         }
         // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
         if !match, !window, !lockedOut, phase == .listening, live, !throughEcho { notAddressed() }
@@ -1005,28 +991,6 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// ignored, silently — the user is talking to someone else.
     private func notAddressed() {
         deps.record("not-addressed", [:])
-    }
-
-    // MARK: - Ignored speech, for the history
-
-    /// Each frame while listening: ignored speech gathered until it has been quiet half a second (or
-    /// runs to a minute), then checked whole and told to the source as `heard`. Its first second's
-    /// words stand in if the check finds none.
-    private func followIgnored(_ pcm: [Int16]) {
-        guard var watch = ignored else { return }
-        watch.pcm += pcm
-        watch.frames += 1
-        watch.quietFrames = listener.speaking ? 0 : watch.quietFrames + 1
-        guard watch.quietFrames >= Self.ignoredEndFrames || watch.pcm.count >= Self.ignoredMaxSamples else {
-            ignored = watch
-            return
-        }
-        ignored = nil
-        deps.check(watch.pcm) { [weak self] answer in
-            var whole = ""
-            if case .heard(let words) = answer { whole = words.trimmingCharacters(in: .whitespacesAndNewlines) }
-            self?.emit(nil, .heard(text: whole.isEmpty ? watch.firstHeard : whole, outcome: watch.outcome, client: nil))
-        }
     }
 
     // MARK: - The client's voice

@@ -248,6 +248,8 @@ struct BottomBar: View {
         if model.locked { return "Operator lock" }
         guard model.handsFreeOn else { return model.streamConnected ? "Hands-free off" : "Not connected" }
         if model.handsFreeStarting { return model.streamConnected ? "Starting the microphone…" : "Reaching the Mac…" }
+        // An agent's voice playing here: whose ("Earwig speaking"), until it finishes.
+        if model.speaking, let name = model.name(of: model.speakingClient) { return "\(name) speaking" }
         if let name = model.name(of: model.focus) { return name }
         return "Say a name first"
     }

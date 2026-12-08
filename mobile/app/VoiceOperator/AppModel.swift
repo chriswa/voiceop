@@ -73,6 +73,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var checking = false
     /// An agent's voice is playing on this phone.
     @Published private(set) var speaking = false
+    /// Whose voice is about to play, or playing, here (Voice Operator's `speaking`).
+    @Published private(set) var speakingClient: String?
     /// The microphone is running and delivering (the engine's `running`).
     @Published private(set) var micRunning = false
 
@@ -133,6 +135,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 self?.info(line)
             } else if line.contains("\"type\":\"pending-tone\"") {
                 self?.pendingTone(line)
+            } else if line.contains("\"type\":\"speaking\"") {
+                self?.speakingFor(line)
             } else if line.contains("\"type\":\"install-") {
                 self?.installAnswer(line)
             } else {
@@ -238,6 +242,34 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private static func loadHistory() -> [Heard] {
         guard let data = UserDefaults.standard.data(forKey: "heardHistory") else { return [] }
         return (try? JSONDecoder().decode([Heard].self, from: data)) ?? []
+    }
+
+    private var speakingWatch: Timer?
+
+    /// Speech is on its way for `client`: watched a few times a second (the engine says its state only
+    /// every two seconds), so the caption says whose voice it is from its first word and stops with its last.
+    private func speakingFor(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        speakingClient = message["client"] as? String
+        speakingWatch?.invalidate()
+        let began = Date()
+        var heard = false
+        speakingWatch = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                let playing = self.engine.playback.speech && self.engine.playback.on
+                if playing != self.speaking { self.speaking = playing }
+                if playing { heard = true }
+                // Done once it has played and stopped; given up on if nothing played within a minute.
+                if (heard && !playing) || Date().timeIntervalSince(began) > 60 {
+                    timer.invalidate()
+                    self.speakingWatch = nil
+                    self.speaking = false
+                    self.speakingClient = nil
+                }
+            }
+        }
     }
 
     // MARK: - Updates
@@ -394,7 +426,11 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         let silent = state["silentInput"] as? Bool ?? false
         if silent != silentInput { silentInput = silent }
         let playing = e.playback.speech && e.playback.on
-        if playing != speaking { speaking = playing }
+        if playing != speaking {
+            speaking = playing
+            // Finished: back to what the caption said before.
+            if !playing { speakingClient = nil }
+        }
     }
     func engine(_ e: VoiceAudioEngine, speech: [String: Any]) {}
     func engine(_ e: VoiceAudioEngine, log message: String) { record.log(message) }

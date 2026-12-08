@@ -107,8 +107,10 @@ enum UserSpeech {
         // Muted — Mute Speech, or "Operator, lock" — nothing plays anywhere: the Mac's queue refuses it.
         if await SpeechJobManager.shared.isMuted { return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client)) }
         if case .phone(let device) = UserWhereabouts.shared.speechTarget {
-            // Its voice is being made: the sonar until the first sentence plays.
+            // Its voice is being made: the sonar until the first sentence plays. And whose it is, for
+            // the app to say ("Earwig speaking") while it plays.
             working()
+            HandsFreeService.shared.toPhoneSpeakerLater(["type": "speaking", "client": client ?? NSNull()])
             let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device)
             if case .accepted = spoken { return .device(spoken) }
             // Gone between the check and the call: the Mac instead.

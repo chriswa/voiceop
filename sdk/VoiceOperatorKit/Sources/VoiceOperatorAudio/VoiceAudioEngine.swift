@@ -132,6 +132,10 @@ public final class VoiceAudioEngine {
     /// When `recover` last tried, so an engine that will not start is not hammered.
     private var lastRecovery = Date.distantPast
     private let calls = CXCallObserver()
+    /// Told of calls starting and ending, for starting the engine again after one (`callsChanged`).
+    private lazy var callDelegate = CallDelegate { [weak self] in self?.callsChanged() }
+    /// A phone or FaceTime call is in progress: nothing can start (`EngineStartGate`).
+    private var callInProgress: Bool { calls.calls.contains { !$0.hasEnded } }
 
     private static let sendInterval: TimeInterval = 0.1
     /// No taps, or nothing but digital silence, for this long: start again.
@@ -152,6 +156,7 @@ public final class VoiceAudioEngine {
     public init(badStateDefaultsKey: String? = nil) {
         self.badStateDefaultsKey = badStateDefaultsKey
         observe()
+        calls.setDelegate(callDelegate, queue: .main)
     }
 
     /// The microphone is wanted (`start` since the last `stop`).
@@ -442,6 +447,7 @@ public final class VoiceAudioEngine {
         }
         let mode = self.mode
         guard mode != .off else { return }
+        guard !deferredForCall(why) else { return }
         lastBringUp = Date()
         noteOtherAudio()
         let old = engine, oldUp = up, hadTap = up == .microphone
@@ -681,7 +687,9 @@ public final class VoiceAudioEngine {
         }
         let player = attachPlayer(to: engine)
         let format = input.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { throw Failure("the input has no format (sample rate 0)") }
+        guard EngineStartGate.tappable(sampleRate: format.sampleRate, channels: format.channelCount) else {
+            throw Failure("the input has no format (\(Int(format.sampleRate)) Hz, \(format.channelCount) channels)")
+        }
         capture.reset(converter: AVAudioConverter(from: format, to: Converter.outFormat))
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in capture.handle(buffer) }
         engine.prepare()
@@ -795,6 +803,7 @@ public final class VoiceAudioEngine {
             return
         }
         guard mode != .off else { return }
+        guard !deferredForCall(why) else { return }
         // Up for something else since — or not up at all: a new engine, for what is wanted now.
         // Or other audio to be treated differently since: only a new activation changes that.
         guard up == mode, sessionOthers == others else {
@@ -812,7 +821,7 @@ public final class VoiceAudioEngine {
                     let input = engine.inputNode
                     input.removeTap(onBus: 0)
                     let format = input.outputFormat(forBus: 0)
-                    guard format.sampleRate > 0 else { throw NoInputFormat() }
+                    guard EngineStartGate.tappable(sampleRate: format.sampleRate, channels: format.channelCount) else { throw NoInputFormat() }
                     sampleRate = format.sampleRate
                     capture.reset(converter: AVAudioConverter(from: format, to: Converter.outFormat))
                     input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in capture.handle(buffer) }
@@ -909,9 +918,9 @@ public final class VoiceAudioEngine {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.pendingRestart = nil
-                // `pageMicrophoneClosed` starts it once the page is done.
-                if self.pageMicrophoneOpen {
-                    self.record("native-restart-deferred", ["why": why, "until": "the page's microphone closes"])
+                // `pageMicrophoneClosed` starts it once the page is done; `callsChanged` once the call is.
+                if let wait = EngineStartGate.wait(callInProgress: self.callInProgress, pageMicrophoneOpen: self.pageMicrophoneOpen) {
+                    self.record("native-restart-deferred", ["why": why, "until": wait.rawValue])
                     return
                 }
                 if inPlace { self.restartInPlace(why: why) } else { self.bringUp(why: why) }
@@ -951,7 +960,8 @@ public final class VoiceAudioEngine {
             }
             sendState()
         }
-        guard let stall, pendingRestart == nil, !transitioning,
+        // A call has the microphone: no audio is expected, and a restart is what it cannot survive.
+        guard let stall, !callInProgress, pendingRestart == nil, !transitioning,
               Date().timeIntervalSince(lastBringUp) > Self.minSecondsBetweenRebuilds,
               Date().timeIntervalSince(lastStallRestart) > Self.stallBackoff(stallRestarts) else { return }
         // Zeros from the input: in place only. A new engine on a dead Bluetooth link took nine seconds
@@ -1136,8 +1146,8 @@ public final class VoiceAudioEngine {
      */
     func recover(_ why: String) {
         guard mode != .off, pendingRestart == nil, !transitioning, !(up == mode && engineRunning) else { return }
-        // `pageMicrophoneClosed` does it; and nothing can start during a call.
-        guard !pageMicrophoneOpen, !calls.calls.contains(where: { !$0.hasEnded }) else { return }
+        // `pageMicrophoneClosed` does it; and nothing can start during a call (`callsChanged` does it after).
+        guard EngineStartGate.wait(callInProgress: callInProgress, pageMicrophoneOpen: pageMicrophoneOpen) == nil else { return }
         guard Date().timeIntervalSince(lastRecovery) > Self.minSecondsBetweenRebuilds else { return }
         lastRecovery = Date()
         record("native-engine-recovering", [
@@ -1146,6 +1156,29 @@ public final class VoiceAudioEngine {
         ])
         log("the engine had stopped — starting it again (\(why))")
         scheduleRestart(why, after: 0, inPlace: true)
+    }
+
+    /// During a call, a start is put off until it ends (`callsChanged`); true when it was.
+    private func deferredForCall(_ why: String) -> Bool {
+        guard callInProgress else { return false }
+        record("native-restart-deferred", ["why": why, "until": EngineStartGate.Wait.call.rawValue])
+        return true
+    }
+
+    /**
+     * A call started, changed or ended. When the last one ends, the engine is
+     * started again if it is wanted: iOS often says nothing more — no
+     * interruption end — and hands-free, and staying awake, would otherwise
+     * wait for the app to be opened. This is the same start a page's `start`
+     * makes, so a microphone that will not come up is retried as at any start.
+     */
+    private func callsChanged() {
+        let inProgress = callInProgress
+        record("native-calls-changed", ["inProgress": inProgress, "wanted": mode.rawValue, "engineRunning": engineRunning])
+        guard EngineStartGate.restartAfterCalls(anyInProgress: inProgress, wanted: mode != .off, running: up == mode && engineRunning) else { return }
+        log("the call has ended — starting the engine again")
+        // Not `recover`: its spacing between tries is for a loop, and this is one event.
+        scheduleRestart("a call ended", after: 0.5)
     }
 
     // MARK: - To the page
@@ -1837,5 +1870,18 @@ private struct SpeechQueue {
     mutating func removeCurrent() { if !sentences.isEmpty { sentences.removeFirst() } }
     func contains(id: String) -> Bool { sentences.contains { $0.id == id } }
     mutating func remove(id: String) { sentences.removeAll { $0.id == id } }
+}
+/// The engine's `CXCallObserver` delegate, which must be an `NSObject`.
+private final class CallDelegate: NSObject, CXCallObserverDelegate {
+    private let onChange: @MainActor () -> Void
+
+    init(_ onChange: @escaping @MainActor () -> Void) {
+        self.onChange = onChange
+    }
+
+    func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
+        let onChange = self.onChange
+        MainActor.assumeIsolated { onChange() }
+    }
 }
 #endif

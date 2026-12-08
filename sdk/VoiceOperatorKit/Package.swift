@@ -29,5 +29,7 @@ let package = Package(
         ),
         .testTarget(name: "VoiceOperatorHandsFreeTests", dependencies: ["VoiceOperatorHandsFree"]),
         .testTarget(name: "VoiceOperatorSpeechTests", dependencies: ["VoiceOperatorSpeech"]),
+        // The engine's decisions that need no audio hardware (`EngineStartGate`); the engine itself is iOS only.
+        .testTarget(name: "VoiceOperatorAudioTests", dependencies: ["VoiceOperatorAudio"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

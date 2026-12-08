@@ -48,6 +48,14 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var phrases: [Phrase] = []
     @Published private(set) var userPlace = ""
     @Published private(set) var lastDictation: String? = LastDictation.text
+    /// Why hands-free is not listening just now, while on: `speech` (our voice playing where the
+    /// microphone hears it), `sound`, `dictation`; nil while it listens.
+    @Published private(set) var standingAside: String?
+    /// Where this phone's sound goes, as iOS says: `BluetoothHFP`/`BluetoothA2DPOutput` (AirPods),
+    /// `Speaker`, `Receiver` (the earpiece), `Headphones`, …; nil until the engine says.
+    @Published private(set) var outputType: String?
+    /// The microphone is running but hears only zeros (AirPods whose microphone is elsewhere).
+    @Published private(set) var silentInput = false
 
     let engine = VoiceAudioEngine(badStateDefaultsKey: "voiceoperator.badState")
     private let handsFree: HandsFreeSession
@@ -156,6 +164,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             phase = message["phase"] as? String ?? phase
             focus = message["focus"] as? String
             locked = message["locked"] as? Bool ?? false
+            standingAside = message["standingAside"] as? String
             askInfo()
         case "cue":
             if let name = message["name"] as? String { Cues.play(name, on: engine) }
@@ -201,7 +210,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
         agents = (message["agents"] as? [[String: Any]] ?? []).compactMap { a in
-            guard let client = a["client"] as? String else { return nil }
+            // Operator is built in: its phrases are listed on their own.
+            guard let client = a["client"] as? String, client != "operator" else { return nil }
             return Agent(client: client, name: a["name"] as? String ?? client, words: a["words"] as? [String] ?? [],
                          description: a["description"] as? String)
         }
@@ -219,6 +229,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     /// The agent's spoken name for a client: "Control" for spaceterm.
     func name(of client: String?) -> String? {
         guard let client else { return nil }
+        if client == "operator" { return "Operator" }
         return agents.first { $0.client == client }?.name ?? client.capitalized
     }
 
@@ -251,7 +262,11 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     // MARK: - VoiceAudioEngineHost
 
     func engine(_ e: VoiceAudioEngine, captured pcm16k: Data) {}
-    func engine(_ e: VoiceAudioEngine, state: [String: Any]) {}
+    func engine(_ e: VoiceAudioEngine, state: [String: Any]) {
+        if let type = state["outputType"] as? String, type != outputType { outputType = type }
+        let silent = state["silentInput"] as? Bool ?? false
+        if silent != silentInput { silentInput = silent }
+    }
     func engine(_ e: VoiceAudioEngine, speech: [String: Any]) {}
     func engine(_ e: VoiceAudioEngine, log message: String) { record.log(message) }
     func engine(_ e: VoiceAudioEngine, record kind: String, detail: [String: Any]) { record.write(kind, detail) }

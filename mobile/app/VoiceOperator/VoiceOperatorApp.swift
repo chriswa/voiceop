@@ -16,6 +16,11 @@ struct VoiceOperatorApp: App {
 
 enum Palette {
     static let magenta = Color(red: 1.0, green: 0.18, blue: 0.78)
+    /// The dock's: the app icon's deep indigo, top to bottom.
+    static let indigoTop = Color(red: 0.19, green: 0.12, blue: 0.42)
+    static let indigoBottom = Color(red: 0.08, green: 0.05, blue: 0.20)
+    /// Icons and text on the dock.
+    static let onDock = Color.white.opacity(0.72)
 }
 
 /// The screen: what to read, scrolling — who is listening and what can be said — over one big
@@ -95,7 +100,12 @@ struct BottomBar: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(.bar).ignoresSafeArea(edges: .bottom)
+            // A dock apart from the list: the icon's indigo, rounded at the top, lifted by a shadow —
+            // never mistaken for more of what scrolls above it.
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28)
+                .fill(LinearGradient(colors: [Palette.indigoTop, Palette.indigoBottom], startPoint: .top, endPoint: .bottom))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: -3)
+                .ignoresSafeArea(edges: .bottom)
             HStack(alignment: .center) {
                 StatusColumn(model: model).frame(maxWidth: .infinity, alignment: .leading)
                 VStack(spacing: 6) {
@@ -104,7 +114,7 @@ struct BottomBar: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 Button { settings = true } label: {
-                    Image(systemName: "gearshape").font(.title2)
+                    Image(systemName: "gearshape").font(.title2).foregroundStyle(Palette.onDock)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel("Settings")
@@ -124,14 +134,26 @@ struct BottomBar: View {
 
     private var captionColor: Color {
         if model.locked { return .red }
-        return model.handsFreeOn ? .primary : .secondary
+        return model.handsFreeOn ? .white : Palette.onDock
     }
 }
 
-/// The big button: tap to turn hands-free on or off. Its look says what hands-free is doing.
+/// The big button: tap to turn hands-free on or off. Its icon is the mode — the one thing to see at a
+/// glance: no Mac (dark, disabled), off (an ear), split attention (a walkie-talkie: say a name, then
+/// talk), always listening (a handset: just talk), locked (a padlock). Its ring pulses while words are
+/// taken down, and a badge says when it stands aside for our own voice.
 struct HandsFreeButton: View {
     @ObservedObject var model: AppModel
     @State private var pulse = false
+
+    private enum Mode { case disconnected, off, split, always, locked }
+
+    private var mode: Mode {
+        if !model.streamConnected && !model.handsFreeOn { return .disconnected }
+        guard model.handsFreeOn else { return .off }
+        if model.locked { return .locked }
+        return model.focus != nil ? .always : .split
+    }
 
     var body: some View {
         Button {
@@ -142,14 +164,19 @@ struct HandsFreeButton: View {
                 Circle().stroke(ring, lineWidth: model.handsFreeOn ? 5 : 2)
                     .scaleEffect(model.phase == "hearing" && pulse ? 1.12 : 1)
                     .opacity(model.phase == "hearing" && pulse ? 0.4 : 1)
-                Image(systemName: icon).font(.system(size: 40, weight: .semibold)).foregroundStyle(iconColor)
+                icon.foregroundStyle(iconColor)
+                if model.handsFreeOn && model.standingAside != nil {
+                    Image(systemName: "speaker.slash.fill").font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.white).padding(6).background(Circle().fill(.gray))
+                        .offset(x: 34, y: -34)
+                        .accessibilityLabel("Not listening while our voice plays")
+                }
             }
             .frame(width: 92, height: 92)
         }
         .buttonStyle(.plain)
-        .disabled(!model.streamConnected && !model.handsFreeOn)
-        .opacity(!model.streamConnected && !model.handsFreeOn ? 0.4 : 1)
-        .accessibilityLabel(model.handsFreeOn ? "Turn hands-free off" : "Turn hands-free on")
+        .disabled(mode == .disconnected)
+        .accessibilityLabel(label)
         .onChange(of: model.phase) { _, phase in
             if phase == "hearing" {
                 withAnimation(.easeInOut(duration: 0.6).repeatForever()) { pulse = true }
@@ -159,35 +186,78 @@ struct HandsFreeButton: View {
         }
     }
 
-    /// Off: an ear. Listening: a filled ear. Standing aside (our own voice playing on a speaker the
-    /// microphone hears): an ear with a warning. Taking words down: a waveform. Sending: dots. Locked: a lock.
-    private var icon: String {
-        guard model.handsFreeOn else { return "ear" }
-        if model.locked { return "lock.fill" }
-        if model.standingAside != nil { return "ear.trianglebadge.exclamationmark" }
-        switch model.phase {
-        case "hearing": return "waveform"
-        case "sending": return "ellipsis"
-        default: return "ear.fill"
+    @ViewBuilder private var icon: some View {
+        switch mode {
+        case .disconnected: Image(systemName: "network.slash").font(.system(size: 34, weight: .semibold))
+        case .off: Image(systemName: "ear").font(.system(size: 40, weight: .semibold))
+        case .split: WalkieTalkie().frame(width: 30, height: 50)
+        case .always: Image(systemName: "phone.fill").font(.system(size: 40, weight: .semibold))
+        case .locked: Image(systemName: "lock.fill").font(.system(size: 38, weight: .semibold))
+        }
+    }
+
+    private var label: String {
+        switch mode {
+        case .disconnected: "Not connected to the Mac"
+        case .off: "Hands-free off. Turn it on"
+        case .split: "Split attention. Turn hands-free off"
+        case .always: "Always listening. Turn hands-free off"
+        case .locked: "Locked. Turn hands-free off"
         }
     }
 
     private var fill: Color {
-        guard model.handsFreeOn else { return Color(.secondarySystemFill) }
-        if model.locked { return Color.red.opacity(0.18) }
-        return Palette.magenta.opacity(model.phase == "hearing" ? 1 : 0.85)
+        switch mode {
+        case .disconnected: Color.black.opacity(0.35)
+        case .off: Color.white.opacity(0.14)
+        case .locked: Color.red.opacity(0.22)
+        case .split, .always: Palette.magenta.opacity(model.phase == "hearing" ? 1 : 0.85)
+        }
     }
 
     private var iconColor: Color {
-        guard model.handsFreeOn else { return .secondary }
-        return model.locked ? .red : .white
+        switch mode {
+        case .disconnected: Color(white: 0.45)
+        case .off: Palette.onDock
+        case .locked: .red
+        case .split, .always: .white
+        }
     }
 
     private var ring: Color {
-        guard model.handsFreeOn else { return Color(.separator) }
-        if model.locked { return .red }
+        switch mode {
+        case .disconnected: .clear
+        case .off: Color.white.opacity(0.3)
+        case .locked: .red
         // Always listening wears an orange ring, as on Spaceterm's button; split attention, white.
-        return model.focus != nil ? .orange : .white
+        case .always: .orange
+        case .split: .white
+        }
+    }
+}
+
+/// A walkie-talkie, which SF Symbols has none of: a body with a speaker grille, and an antenna.
+struct WalkieTalkie: View {
+    var body: some View {
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let color = GraphicsContext.Shading.foreground
+            // Antenna, up from the top left.
+            context.fill(Path(roundedRect: CGRect(x: w * 0.18, y: 0, width: w * 0.16, height: h * 0.34),
+                              cornerRadius: w * 0.08), with: color)
+            // Body.
+            let body = CGRect(x: 0, y: h * 0.26, width: w, height: h * 0.74)
+            context.fill(Path(roundedRect: body, cornerRadius: w * 0.22), with: color)
+            // Grille: three slots cut out of the body.
+            context.blendMode = .destinationOut
+            for i in 0..<3 {
+                let y = body.minY + body.height * (0.18 + Double(i) * 0.15)
+                context.fill(Path(roundedRect: CGRect(x: w * 0.2, y: y, width: w * 0.6, height: h * 0.055),
+                                  cornerRadius: h * 0.03), with: .color(.black))
+            }
+        }
+        .compositingGroup()
+        .accessibilityHidden(true)
     }
 }
 
@@ -200,11 +270,11 @@ struct StatusColumn: View {
         VStack(alignment: .leading, spacing: 10) {
             Image(systemName: link.icon).foregroundStyle(link.color).accessibilityLabel(link.label)
             Image(systemName: speechHere ? "iphone.radiowaves.left.and.right" : "laptopcomputer")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Palette.onDock)
                 .accessibilityLabel(speechHere ? "Speech plays here" : "Speech plays on the Mac")
             if model.handsFreeOn {
                 HStack(spacing: 6) {
-                    Image(systemName: route).foregroundStyle(.secondary)
+                    Image(systemName: route).foregroundStyle(Palette.onDock)
                         .accessibilityLabel("Sound goes to \(model.outputType ?? "somewhere unknown")")
                     if model.silentInput {
                         Image(systemName: "mic.slash.fill").foregroundStyle(.red)

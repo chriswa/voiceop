@@ -91,7 +91,7 @@ struct HomeView: View {
 
     private var pairingSection: some View {
         Section {
-            Text("On the Mac, choose Pair a Phone… in Voice Operator's menu, then open the link it copies on this phone — or paste it here.")
+            Text("On the Mac, choose Pair a Phone… in Voice Operator's menu and point this phone's Camera at the code it shows, then tap the link. Or paste the link here.")
             TextField("voiceoperator://pair?…", text: $pairingText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()

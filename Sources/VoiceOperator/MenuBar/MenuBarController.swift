@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Carbon
 
 @MainActor
@@ -392,15 +393,35 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         if let url = HandsFreeService.shared.pairingURL() {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
-            alert.messageText = "Pairing link copied"
-            alert.informativeText = "Open it on your phone (AirDrop it, or paste it into Voice Operator's app). "
-                + "It carries this Mac's Tailscale address and the token that lets the app in — keep it to yourself."
+            alert.messageText = "Pair a Phone"
+            alert.informativeText = "Point the iPhone's Camera at this code and tap the link it shows: Voice Operator's app "
+                + "opens and remembers this Mac. (The link is on the clipboard too.) It carries this Mac's Tailscale "
+                + "address and the token that lets the app in — keep it to yourself."
+            if let qr = Self.qrCode(url.absoluteString, size: 280) {
+                let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 280, height: 280))
+                view.image = qr
+                alert.accessoryView = view
+            }
         } else {
             alert.messageText = "Tailscale is not up"
             alert.informativeText = "The phone app reaches this Mac over Tailscale. Turn Tailscale on and try again."
         }
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
+    }
+
+    /// `text` as a QR code `size` points square, crisp: CoreImage's generator scaled without smoothing.
+    static func qrCode(_ text: String, size: CGFloat) -> NSImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let code = filter.outputImage else { return nil }
+        let scale = (size * 2) / code.extent.width
+        let scaled = code.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let rep = NSCIImageRep(ciImage: scaled)
+        let image = NSImage(size: NSSize(width: size, height: size))
+        image.addRepresentation(rep)
+        return image
     }
 
     @objc private func toggleEchoExperiment() {

@@ -9,9 +9,9 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
 1. `./install.sh` builds it and installs it on the one reachable iPhone with
    Spaceterm on it (or the device named). Needs `Local.xcconfig` beside it
    (`DEVELOPMENT_TEAM`, `PRODUCT_BUNDLE_IDENTIFIER`; not committed) and xcodegen.
-2. On the Mac, Voice Operator's menu → **Pair a Phone…** copies a
-   `voiceoperator://pair?…` link. Open it on the phone (AirDrop, or Universal
-   Clipboard and the app's **Paste from Clipboard**).
+2. On the Mac, Voice Operator's menu → **Pair a Phone…** shows a QR code of a
+   `voiceoperator://pair?…` link (and copies it). Point the iPhone's Camera at
+   it and tap the link: the app opens and remembers the Mac.
 3. The Tailscale app must be on, on both. Voice Operator listens on the Mac's
    Tailscale address only (port 7395); the macOS firewall has to allow it
    incoming connections.

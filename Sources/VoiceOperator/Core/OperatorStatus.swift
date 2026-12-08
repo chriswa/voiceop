@@ -3,14 +3,14 @@ import AppKit
 /// The single, user-visible state of the Voice Operator, surfaced in the menu
 /// bar. Drives both the icon tint and the status-item accessibility label.
 ///
-/// The icon is a bullhorn (megaphone) silhouette: **red while recording**,
+/// The icon is a bullhorn (megaphone) silhouette: **orange while recording** (macOS's recording orange),
 /// **yellow while transcribing**, **green while playing audio**, monochrome
 /// otherwise (per product spec).
 ///
 /// The raw value is the name reported by the loopback `/v1/status` endpoint.
 enum OperatorStatus: String, Equatable {
     case idle
-    case listening        // paste dictation capturing the mic    -> RED
+    case listening        // paste dictation capturing the mic    -> ORANGE
     case commandListening // Ctrl+Fn command dictation capturing   -> MAGENTA
     case transcribing     // audio sent, awaiting text                 -> YELLOW
     case pasting          // inserting text into the focused app
@@ -22,7 +22,8 @@ enum OperatorStatus: String, Equatable {
     /// (template) rendering.
     var tint: NSColor? {
         switch self {
-        case .listening:        return .systemRed
+        // macOS's own recording orange, the menu bar's microphone dot (December 7; it was red).
+        case .listening:        return .systemOrange
         case .commandListening: return .magenta
         case .transcribing:     return .systemYellow
         case .summarizing:      return .systemBlue
@@ -50,7 +51,7 @@ enum OperatorStatus: String, Equatable {
 /// nothing else is: listening for the trigger word (pale magenta), always
 /// listening where no trigger word is needed (magenta — command mode's colour,
 /// free since Ctrl+Fn became hands-free's, December 7), taking a dictation down
-/// (red, as a Fn dictation), and sending it (yellow, as transcribing). Speech, and anything a Fn dictation is doing,
+/// (orange, as a Fn dictation), and sending it (yellow, as transcribing). Speech, and anything a Fn dictation is doing,
 /// wins over it: the icon goes back to hands-free's look when they are done.
 enum HandsFreeLook: Equatable {
     case waiting, conversation, hearing, sending
@@ -58,7 +59,7 @@ enum HandsFreeLook: Equatable {
     /// Pale magenta is magenta washed 42% of the way to white — any further and it vanishes on a light menu bar.
     var tint: NSColor? {
         switch self {
-        case .hearing: return .systemRed
+        case .hearing: return .systemOrange
         case .sending: return .systemYellow
         case .conversation: return NSColor(displayP3Red: 1, green: 0.18, blue: 0.78, alpha: 1)
         case .waiting: return NSColor(srgbRed: 1, green: 0.18 + 0.82 * 0.42, blue: 0.78 + 0.22 * 0.42, alpha: 1)

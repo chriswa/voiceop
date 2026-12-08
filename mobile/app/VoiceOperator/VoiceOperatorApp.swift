@@ -15,8 +15,6 @@ struct VoiceOperatorApp: App {
 
 enum Palette {
     static let magenta = Color(red: 1.0, green: 0.18, blue: 0.78)
-    /// Magenta washed 42% of the way to white: hands-free waiting for a name, as the Mac's menu bar shows it.
-    static let paleMagenta = Color(red: 1.0, green: 0.18 + 0.82 * 0.42, blue: 0.78 + 0.22 * 0.42)
     /// The dock's: the app icon's deep indigo, top to bottom.
     static let indigoTop = Color(red: 0.19, green: 0.12, blue: 0.42)
     static let indigoBottom = Color(red: 0.08, green: 0.05, blue: 0.20)
@@ -40,6 +38,7 @@ struct HomeView: View {
                 let inset = geometry.safeAreaInsets.bottom
                 VStack(spacing: 0) {
                     List {
+                        if model.updateVersion != nil { updateSection }
                         if let text = model.lastDictation { dictationSection(text) }
                         agentsSection
                         phraseGroup("Control phrases", group: "control")
@@ -52,6 +51,22 @@ struct HomeView: View {
                 .ignoresSafeArea(edges: .bottom)
             }
             .sheet(isPresented: $settings) { SettingsView(model: model) }
+            .fullScreenCover(isPresented: Binding(get: { model.updating }, set: { _ in })) { UpdatingView(model: model) }
+        }
+    }
+
+    /// A newer build on the Mac: installed only when asked, never under a dictation.
+    private var updateSection: some View {
+        Section {
+            HStack {
+                Label("Update ready", systemImage: "arrow.down.circle.fill")
+                Spacer()
+                Button("Install") { model.requestUpdate() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canUpdateNow)
+            }
+        } footer: {
+            if !model.canUpdateNow { Text("After you finish speaking.") }
         }
     }
 
@@ -78,7 +93,7 @@ struct HomeView: View {
                     Text(agent.name).font(.headline)
                     Spacer()
                     if model.focus == agent.client && !model.locked && model.handsFreeOn {
-                        Image(systemName: "ear.fill").foregroundStyle(.orange)
+                        Image(systemName: "ear.fill").foregroundStyle(Palette.magenta)
                             .accessibilityLabel("Has your attention")
                     }
                 }
@@ -123,13 +138,13 @@ enum Status {
     }
 }
 
-/// The Mac, with a dot for its link: green connected, orange connecting.
+/// The Mac, with a dot for its link: green connected, yellow connecting (orange is recording).
 struct MacStatusIcon: View {
     let connected: Bool
     var body: some View {
         Image(systemName: "laptopcomputer")
             .overlay(alignment: .topTrailing) {
-                Circle().fill(connected ? Color.green : Color.orange).frame(width: 9, height: 9)
+                Circle().fill(connected ? Color.green : Color.yellow).frame(width: 9, height: 9)
                     .offset(x: 4, y: -3)
             }
     }
@@ -223,7 +238,7 @@ struct StatusColumn: View {
 // MARK: - The button
 
 /// The big button: tap to turn hands-free on or off. Its icon is the mode — the one thing to see at a
-/// glance: no Mac (dark, disabled), off (an ear), split attention (a walkie-talkie: say a name, then
+/// glance: no Mac (dark, disabled), off (the bullhorn, as in the menu bar), split attention (a walkie-talkie: say a name, then
 /// talk), always listening (a handset: just talk), locked (a padlock). Its ring's colour is what hands-free is
 /// doing (`Activity`), and a badge says when it stands aside for our own voice. Nothing moves.
 struct HandsFreeButton: View {
@@ -262,20 +277,18 @@ struct HandsFreeButton: View {
         .accessibilityLabel(Self.meaning(mode))
     }
 
-    /// What hands-free is doing, as the ring's colour — the Mac's menu-bar bullhorn's colours: pale
-    /// magenta waiting for a name, magenta always listening, white checking speech for a name, red
-    /// taking words down, yellow sending them, green an agent speaking here, grey standing aside for
-    /// our own voice; red and still, locked.
+    /// What is happening, as the ring's colour — and only that: the mode is the icon. Quiet (a faint
+    /// ring) while nothing is said; macOS's recording orange while your words are taken down; yellow
+    /// while they are sent; green while an agent speaks here; grey while hands-free stands aside for
+    /// our own voice. No colour for waiting, or for checking speech for a name (December 7: a pink
+    /// ring at rest, flashing white, read as something happening when nothing was).
     enum Activity: CaseIterable {
-        case off, waiting, conversation, checking, hearing, sending, speaking, standingAside, locked
+        case quiet, recording, sending, speaking, standingAside
 
         var style: AnyShapeStyle {
             switch self {
-            case .off: AnyShapeStyle(Color.white.opacity(0.3))
-            case .waiting: AnyShapeStyle(Palette.paleMagenta)
-            case .conversation: AnyShapeStyle(Palette.magenta)
-            case .checking: AnyShapeStyle(Color.white)
-            case .hearing, .locked: AnyShapeStyle(Color.red)
+            case .quiet: AnyShapeStyle(Color.white.opacity(0.3))
+            case .recording: AnyShapeStyle(Color.orange)
             case .sending: AnyShapeStyle(Color.yellow)
             case .speaking: AnyShapeStyle(Color.green)
             case .standingAside: AnyShapeStyle(Color.gray)
@@ -284,37 +297,31 @@ struct HandsFreeButton: View {
 
         var meaning: String {
             switch self {
-            case .off: "Off"
-            case .waiting: "Waiting for a name"
-            case .conversation: "Listening, no name needed"
-            case .checking: "Checking for a name"
-            case .hearing: "Taking your words down"
+            case .quiet: "Nothing being said"
+            case .recording: "Taking your words down"
             case .sending: "Sending them"
             case .speaking: "An agent is speaking here"
             case .standingAside: "Not listening while our voice plays"
-            case .locked: "Locked"
             }
         }
     }
 
     private var activity: Activity {
-        guard model.handsFreeOn else { return .off }
-        if model.locked { return .locked }
+        guard model.handsFreeOn else { return .quiet }
         switch model.phase {
-        case "hearing": return .hearing
+        case "hearing": return .recording
         case "sending": return .sending
         default: break
         }
         if model.standingAside != nil { return .standingAside }
         if model.speaking { return .speaking }
-        if model.checking { return .checking }
-        return model.focus != nil ? .conversation : .waiting
+        return .quiet
     }
 
     @ViewBuilder static func icon(_ mode: Mode, size: CGFloat) -> some View {
         switch mode {
         case .disconnected: Image(systemName: "network.slash").font(.system(size: size * 0.85, weight: .semibold))
-        case .off: Image(systemName: "ear").font(.system(size: size, weight: .semibold))
+        case .off: Image(systemName: "megaphone.fill").font(.system(size: size * 0.9, weight: .semibold))
         case .split: WalkieTalkie().frame(width: size * 0.75, height: size * 1.25)
         case .always: Image(systemName: "phone.fill").font(.system(size: size, weight: .semibold))
         case .locked: Image(systemName: "lock.fill").font(.system(size: size * 0.95, weight: .semibold))
@@ -336,7 +343,7 @@ struct HandsFreeButton: View {
         case .disconnected: Color.black.opacity(0.35)
         case .off: Color.white.opacity(0.08)
         case .locked: Color.red.opacity(0.22)
-        // On: lit but neutral, so the ring's colour — magenta, red, yellow… — is what reads.
+        // On: lit but neutral, so the ring's colour — orange, yellow, green — is what reads.
         case .split, .always: Color.white.opacity(0.24)
         }
     }
@@ -350,15 +357,9 @@ struct HandsFreeButton: View {
         }
     }
 
+    /// The ring at rest, for Settings' list of modes: the mode is the icon, the ring is what is happening.
     static func ring(_ mode: Mode) -> Color {
-        switch mode {
-        case .disconnected: .clear
-        case .off: Color.white.opacity(0.3)
-        case .locked: .red
-        // Always listening wears an orange ring, as on Spaceterm's button; split attention, white.
-        case .always: .orange
-        case .split: .white
-        }
+        mode == .disconnected ? .clear : Color.white.opacity(0.3)
     }
 }
 
@@ -381,6 +382,31 @@ struct WalkieTalkie: View {
         }
         .compositingGroup()
         .accessibilityHidden(true)
+    }
+}
+
+/// While the Mac installs the update: the app is about to close, and the Mac opens it again.
+struct UpdatingView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 20) {
+            if let error = model.updateError {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 48)).foregroundStyle(.orange)
+                Text("The update didn't install").font(.title3.weight(.semibold))
+                Text(error).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Button("Close") { model.dismissUpdateError() }.buttonStyle(.borderedProminent)
+            } else {
+                ProgressView().controlSize(.large)
+                Text("Updating Voice Operator").font(.title3.weight(.semibold))
+                Text("The app will close and open again.").foregroundStyle(.secondary)
+            }
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LinearGradient(colors: [Palette.indigoTop, Palette.indigoBottom], startPoint: .top, endPoint: .bottom))
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
 }
 

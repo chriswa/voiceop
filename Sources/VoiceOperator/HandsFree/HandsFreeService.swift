@@ -380,7 +380,8 @@ final class HandsFreeService: @unchecked Sendable {
             }
             return
         }
-        if type == "info" { connection.send(info()); return }
+        if type == "info" { connection.send(info(running: message["version"] as? String)); return }
+        if type == "install-update" { installUpdate(for: connection); return }
         if type == "hello" { hello(message, from: connection); return }
         guard let role = connection.role else {
             connection.send(["type": "error", "error": "hello_first"])
@@ -526,7 +527,22 @@ final class HandsFreeService: @unchecked Sendable {
 
     /// `{"type":"info"}`, from any authenticated connection: who is listening, under which words,
     /// what can be said, and where the user's attention is — for the phone app's screen.
-    private func info() -> [String: Any] {
+    /// The phone app asked for the staged update (`PhoneUpdate`): installed and opened again by the
+    /// Mac. The app is replaced under the connection, so only a failure is answered. On `queue`.
+    private func installUpdate(for connection: Connection) {
+        guard let staged = PhoneUpdate.staged() else {
+            connection.send(["type": "install-failed", "detail": "no update is staged"])
+            return
+        }
+        connection.send(["type": "install-started", "version": staged.version])
+        let queue = self.queue
+        PhoneUpdate.install(staged) { [weak connection] failure in
+            guard let failure else { return }
+            queue.async { connection?.send(["type": "install-failed", "detail": failure]) }
+        }
+    }
+
+    private func info(running: String? = nil) -> [String: Any] {
         let agents: [[String: Any]] = clients.values.sorted { $0.name < $1.name }.map { client in
             var agent: [String: Any] = ["client": client.name, "words": client.words,
                                         "name": client.words.first?.capitalized ?? client.name]
@@ -537,7 +553,8 @@ final class HandsFreeService: @unchecked Sendable {
         return ["type": "info", "agents": agents, "phrases": HandsFreePhrases.spokenGuide,
                 "attention": ["focus": engine?.focus.map { $0 as Any } ?? NSNull(), "locked": engine?.locked ?? false,
                               "on": !engines.isEmpty],
-                "user": UserWhereabouts.shared.snapshot()]
+                "user": UserWhereabouts.shared.snapshot(),
+                "update": PhoneUpdate.offer(PhoneUpdate.staged(), running: running).map { ["version": $0.version] as Any } ?? NSNull()]
     }
 
     private func hello(_ message: [String: Any], from connection: Connection) {

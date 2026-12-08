@@ -60,6 +60,13 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var checking = false
     /// An agent's voice is playing on this phone.
     @Published private(set) var speaking = false
+    /// A newer build staged on the Mac (`PhoneUpdate` there), installed when the user asks.
+    @Published private(set) var updateVersion: String?
+    /// Asked for it: the Mac is installing, which closes this app.
+    @Published private(set) var updating = false
+    @Published private(set) var updateError: String?
+    /// This build's stamp (install.sh's `CURRENT_PROJECT_VERSION`).
+    let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
 
     let engine = VoiceAudioEngine(badStateDefaultsKey: "voiceoperator.badState")
     private let handsFree: HandsFreeSession
@@ -105,6 +112,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 self?.info(line)
             } else if line.contains("\"type\":\"pending-tone\"") {
                 self?.pendingTone(line)
+            } else if line.contains("\"type\":\"install-") {
+                self?.installAnswer(line)
             } else {
                 self?.speaker.receive(line: line)
             }
@@ -112,7 +121,12 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
         mac = PairedMac.load()
         if let mac { connect(mac) }
-        record.write("launch", ["paired": mac != nil, "device": deviceName])
+        record.write("launch", ["paired": mac != nil, "device": deviceName, "version": appVersion])
+        // Opened again by the Mac after an update the user asked for: hands-free back on if it was.
+        if UserDefaults.standard.bool(forKey: "resumeHandsFreeAfterUpdate") {
+            UserDefaults.standard.removeObject(forKey: "resumeHandsFreeAfterUpdate")
+            if mac != nil { setHandsFree(true, why: "back after an update") }
+        }
         observeApp()
     }
 
@@ -193,6 +207,37 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         }
     }
 
+    // MARK: - Updates
+
+    /// Whether the update can go now: not while words are being taken down or sent.
+    var canUpdateNow: Bool { phase != "hearing" && phase != "sending" }
+
+    /// The user tapped Install: the Mac installs the staged build, which closes this app, and opens
+    /// it again; hands-free comes back on if it was.
+    func requestUpdate() {
+        guard updateVersion != nil, canUpdateNow, !updating else { return }
+        updating = true
+        updateError = nil
+        UserDefaults.standard.set(handsFreeOn, forKey: "resumeHandsFreeAfterUpdate")
+        record.write("update-requested", ["from": appVersion, "to": updateVersion ?? "?"])
+        speakerLink.send(MacLink.json(["type": "install-update"]))
+    }
+
+    func dismissUpdateError() {
+        updating = false
+        updateError = nil
+        UserDefaults.standard.removeObject(forKey: "resumeHandsFreeAfterUpdate")
+    }
+
+    private func installAnswer(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        if message["type"] as? String == "install-failed" {
+            updateError = message["detail"] as? String ?? "The install failed."
+            record.write("update-failed", ["detail": updateError ?? ""])
+        }
+    }
+
     // MARK: - An agent thinking
 
     private var sonarBackstop: DispatchWorkItem?
@@ -249,7 +294,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     // MARK: - What the screen lists
 
     private func askInfo() {
-        speakerLink.send(MacLink.json(["type": "info"]))
+        speakerLink.send(MacLink.json(["type": "info", "version": appVersion]))
     }
 
     private func info(_ line: String) {
@@ -270,6 +315,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             locked = attention["locked"] as? Bool ?? false
         }
         if let user = message["user"] as? [String: Any] { userPlace = user["place"] as? String ?? "" }
+        updateVersion = (message["update"] as? [String: Any])?["version"] as? String
     }
 
     /// The agent's spoken name for a client: "Control" for spaceterm.

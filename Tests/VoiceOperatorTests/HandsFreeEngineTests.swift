@@ -61,6 +61,8 @@ private final class Harness {
     var isEcho: (String) -> Bool = { _ in false }
     /// Each change to the user's attention the engine made, for other sources to follow.
     var focusChanges: [String?] = []
+    /// Each lock or unlock the engine made, for other sources to follow.
+    var lockChanges: [Bool] = []
 
     final class FakeDictation: HandsFreeEngine.Dictation {
         let backlogSeconds: Double
@@ -123,7 +125,8 @@ private final class Harness {
             log: { _ in },
             continuousTurn: { [unowned self] in miniFactory?() },
             isEcho: { [unowned self] in isEcho($0) },
-            focusChanged: { [unowned self] in focusChanges.append($0) })
+            focusChanged: { [unowned self] in focusChanges.append($0) },
+            lockChanged: { [unowned self] in lockChanges.append($0) })
         engine = HandsFreeEngine(owner: "spaceterm", words: ["control", "patrol"], scorer: FakeDetector(), deps: deps)
         engine.sourceState = { [unowned self] in state }
         engine.sourceStarted()
@@ -135,6 +138,13 @@ private final class Harness {
             records.removeAll()
             focusChanges.removeAll()
         }
+    }
+
+    /// One utterance: what the check hears at its start, and the whole transcript.
+    func say(_ text: String, start: String? = nil) {
+        heard = { _ in start ?? text }
+        transcript = text
+        hear(Sound.quiet(1000), Sound.speech(1500), Sound.quiet(3500))
     }
 
     /// Feed audio in microphone-sized blocks, running what the engine's
@@ -209,7 +219,7 @@ private final class Harness {
     var phase: HandsFreeEngine.Phase { engine.phase }
     var lastState: (conversation: Bool, focus: String?)? {
         for e in events.reversed() {
-            if case .state(_, let c, _, _, let focus) = e.event { return (c, focus) }
+            if case .state(_, let c, _, _, let focus, _) = e.event { return (c, focus) }
         }
         return nil
     }
@@ -218,7 +228,7 @@ private final class Harness {
     var standingAside: [String] {
         var out: [String] = []
         for e in events {
-            guard case .state(_, _, _, let aside, _) = e.event else { continue }
+            guard case .state(_, _, _, let aside, _, _) = e.event else { continue }
             let now = aside?.rawValue ?? "-"
             if out.last != now { out.append(now) }
         }
@@ -1095,5 +1105,98 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertTrue(prompt.contains("- Juniper: A2UI decision cards"))
         XCTAssertTrue(prompt.contains("- Desmond: (no description)"))
         XCTAssertTrue(prompt.hasSuffix("The user said to you: what's Juniper doing?"))
+    }
+
+    // MARK: - Operator's lock
+
+    private func withOperator(justTurnedOn: Bool = true) -> Harness {
+        let h = Harness(justTurnedOn: justTurnedOn)
+        h.engine.addClient(OperatorAgent.name, words: ["operator"])
+        return h
+    }
+
+    func testOperatorLockLocksIntoSplitAttention() {
+        let h = withOperator()
+        XCTAssertTrue(h.conversation, "always listening to begin with")
+        h.say("Operator, lock.")
+        XCTAssertTrue(h.engine.locked)
+        XCTAssertFalse(h.conversation)
+        XCTAssertNil(h.engine.focus)
+        XCTAssertEqual(h.lockChanges, [true])
+        XCTAssertEqual(h.cues.last, "splitAttention")
+        XCTAssertTrue(h.transcripts.isEmpty, "Operator is not asked about \"lock\"")
+        XCTAssertEqual(h.recorded("lock").last?["locked"] as? Bool, true)
+    }
+
+    func testLockedEverythingButOperatorUnlockIsDropped() {
+        let h = withOperator()
+        h.say("Operator, lock.")
+        let dictations = h.dictations.count
+        // A consumer's word, a bare unlock, a quiet phrase: not even dictated.
+        for text in ["Control, what is Kevin doing?", "Unlock.", "Stop talking.", "Always listening."] {
+            h.say(text)
+        }
+        XCTAssertEqual(h.dictations.count, dictations)
+        XCTAssertTrue(h.engine.locked)
+        // Operator by name is dictated, but only unlock counts: anything else is dropped, Operator not told.
+        h.say("Operator, what's Kevin doing?")
+        XCTAssertTrue(h.transcripts.isEmpty)
+        XCTAssertEqual(h.recorded("dropped-locked").count, 1)
+        XCTAssertTrue(h.engine.locked)
+        h.say("Okay Operator, unlock.")
+        XCTAssertFalse(h.engine.locked)
+        XCTAssertFalse(h.conversation, "unlocked into split attention")
+        XCTAssertEqual(h.lockChanges, [true, false])
+        XCTAssertEqual(h.cues.last, "splitAttention")
+        // And a consumer's word works again.
+        h.say("Control, what is Kevin doing?")
+        XCTAssertEqual(h.transcripts.last?.client, "spaceterm")
+    }
+
+    func testLockedNoVoiceIsCutOff() {
+        let h = withOperator()
+        h.say("Operator, lock.")
+        h.state.clientSpeaking = true
+        h.say("Control, stop.")
+        h.say("Operator, unlock.")
+        XCTAssertEqual(h.cutIns, [])
+        XCTAssertFalse(h.engine.locked)
+    }
+
+    func testOnlyOperatorLocks() {
+        let h = withOperator()
+        h.say("Control, lock.")
+        h.say("Lock.")
+        XCTAssertFalse(h.engine.locked)
+        XCTAssertEqual(h.lockChanges, [])
+    }
+
+    func testALockFromAnotherSourceIsFollowedWithoutPassingItBack() {
+        let h = withOperator()
+        h.engine.setLocked(true, why: "test")
+        XCTAssertTrue(h.engine.locked)
+        XCTAssertFalse(h.conversation)
+        XCTAssertEqual(h.lockChanges, [])
+        // Attention set from outside while locked does not open it up.
+        h.engine.setFocus("spaceterm", why: "test")
+        XCTAssertFalse(h.conversation)
+    }
+
+    func testARestoredSourceComesBackToItsAttention() {
+        let split = withOperator()
+        split.engine.sourceStopped(final: true)
+        split.engine.setFocus("spaceterm", why: "test")
+        split.engine.sourceStarted(restoring: .init(focus: nil, locked: false))
+        XCTAssertNil(split.engine.focus, "split attention, not the always listening a fresh start gives")
+        let locked = withOperator()
+        locked.engine.sourceStopped(final: true)
+        locked.engine.sourceStarted(restoring: .init(focus: nil, locked: true))
+        XCTAssertTrue(locked.engine.locked)
+        XCTAssertEqual(locked.lockChanges, [true])
+        let fresh = withOperator()
+        fresh.engine.sourceStopped(final: true)
+        fresh.engine.setFocus(nil, why: "test")
+        fresh.engine.sourceStarted()
+        XCTAssertEqual(fresh.engine.focus, "spaceterm", "a fresh start is always listening")
     }
 }

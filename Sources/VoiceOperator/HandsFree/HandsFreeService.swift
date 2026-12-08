@@ -101,6 +101,13 @@ final class HandsFreeService: @unchecked Sendable {
     static let idleLimit: TimeInterval = 10 * 60
     /// When each source last carried words to a consumer (or was turned on), by session key.
     private var lastHeard: [String: Date] = [:]
+    /// The user's attention and lock as a stream lost without being turned off
+    /// left them — a phone call took the phone away — by client and device: a
+    /// stream started again by the same within `restoreWindow` comes back to
+    /// them, not to always listening. Turning hands-free off forgets it.
+    private var lostAttention: [String: (attention: HandsFreeEngine.Attention, at: Date)] = [:]
+    /// As long as a phone call, and then some.
+    static let restoreWindow: TimeInterval = 2 * 60 * 60
     /// The Mac's microphone was turned off for idleness: clients shouldn't turn it straight back on
     /// by themselves (`/v1/status` `idleOff`); an explicit `start` clears it.
     private var idleOff = false
@@ -678,7 +685,7 @@ final class HandsFreeService: @unchecked Sendable {
             return
         }
         clients[outgoing.client ?? owner]?.connection.send(Self.wire(outgoing.event))
-        if case .state(let phase, let conversation, _, _, _) = outgoing.event {
+        if case .state(let phase, let conversation, _, _, _, _) = outgoing.event {
             setBusy("mac", phase == .hearing || phase == .sending)
             switch phase {
             case .off: setMacLook(nil)
@@ -715,7 +722,7 @@ final class HandsFreeService: @unchecked Sendable {
             } else {
                 session.connection?.send(Self.wire(outgoing.event))
             }
-            if case .state(let phase, _, _, _, _) = outgoing.event {
+            if case .state(let phase, _, _, _, _, _) = outgoing.event {
                 self.setBusy(id, phase == .hearing || phase == .sending)
             }
         }
@@ -731,7 +738,12 @@ final class HandsFreeService: @unchecked Sendable {
         connection.send(["type": "session", "source": "stream", "session": id])
         lastHeard[id] = Date()
         Log.log("hands-free: \(client) turned it on, streaming from \(connection.device)")
-        engine.sourceStarted()
+        let lost = lostAttention.removeValue(forKey: Self.lostKey(client, connection.device))
+        let restoring = lost.flatMap { Date().timeIntervalSince($0.at) < Self.restoreWindow ? $0.attention : nil }
+        if let restoring {
+            Log.log("hands-free: \(connection.device) was lost a moment ago — back to \(restoring.locked ? "locked" : restoring.focus.map { "always listening to \($0)" } ?? "split attention")")
+        }
+        engine.sourceStarted(restoring: restoring)
         sendSetup(created)
     }
 
@@ -827,8 +839,16 @@ final class HandsFreeService: @unchecked Sendable {
         }
     }
 
+    private static func lostKey(_ client: String, _ device: String) -> String { "\(client)\u{1F}\(device)" }
+
     private func end(_ session: StreamSession, why: String) {
         guard streams.removeValue(forKey: session.id) != nil else { return }
+        let key = Self.lostKey(session.client, session.device)
+        if why == "lost" {
+            lostAttention[key] = (.init(focus: session.engine.focus, locked: session.engine.locked), Date())
+        } else {
+            lostAttention[key] = nil
+        }
         session.expiry?.cancel()
         session.engine.sourceStopped(final: true)
         session.connection?.send(["type": "session-ended", "why": why])
@@ -922,9 +942,15 @@ final class HandsFreeService: @unchecked Sendable {
             guard let self, let engine = engineRef else { return }
             self.follow(focus, why: "said on another source", except: engine)
         }
+        deps.lockChanged = { [weak self] locked in
+            guard let self, let engine = engineRef else { return }
+            for other in self.engines where other !== engine { other.setLocked(locked, why: "said on another source") }
+        }
         let engine = HandsFreeEngine(owner: owner, words: words, scorer: EnergyScorer(), deps: deps)
         engineRef = engine
         for other in clients.values where other.name != owner { engine.addClient(other.name, words: other.words) }
+        // The lock is the user's, as attention is: a source coming on while another is locked starts locked.
+        if engines.contains(where: \.locked) { engine.setLocked(true, why: "locked on another source") }
         if let url = SileroVAD.bundledModelURL() {
             do { engine.setScorer(try SileroVAD(modelURL: url)) } catch {
                 Log.log("hands-free: speech detector unavailable (\(error)) — using loudness, which hears music as speech")
@@ -989,10 +1015,10 @@ final class HandsFreeService: @unchecked Sendable {
     static func wire(_ event: HandsFreeEngine.Event) -> [String: Any] {
         func opt(_ value: Double?) -> Any { value.map { $0 } ?? NSNull() }
         switch event {
-        case .state(let phase, let conversation, let checking, let standingAside, let focus):
+        case .state(let phase, let conversation, let checking, let standingAside, let focus, let locked):
             return ["type": "state", "phase": phase.rawValue, "conversation": conversation, "checking": checking,
                     "standingAside": standingAside.map { $0.rawValue as Any } ?? NSNull(),
-                    "focus": focus.map { $0 as Any } ?? NSNull()]
+                    "focus": focus.map { $0 as Any } ?? NSNull(), "locked": locked]
         case .gauge(let g):
             return ["type": "gauge", "quietSince": opt(g.quietSince), "patienceMs": opt(g.patienceMs),
                     "mini": opt(g.mini), "miniPeak": opt(g.miniPeak), "miniThreshold": g.miniThreshold]

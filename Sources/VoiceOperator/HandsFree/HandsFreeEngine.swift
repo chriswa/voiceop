@@ -88,7 +88,7 @@ final class HandsFreeEngine: @unchecked Sendable {
         /// `focus` (nil: split attention). `checking`: speech is being checked.
         /// `standingAside`: listening, but not to the microphone, and why.
         case state(phase: Phase, conversation: Bool, checking: Bool, standingAside: StandAside? = nil,
-                   focus: String? = nil)
+                   focus: String? = nil, locked: Bool = false)
         /// The end-of-dictation gauge, as data points the client animates from.
         case gauge(Gauge)
         case cue(Cue)
@@ -188,6 +188,8 @@ final class HandsFreeEngine: @unchecked Sendable {
         var isEcho: (_ heard: String) -> Bool = { _ in false }
         /// A command here changed the user's attention (`focus`): for every other source to follow.
         var focusChanged: (_ focus: String?) -> Void = { _ in }
+        /// A command here locked or unlocked hands-free (`locked`): for every other source to follow.
+        var lockChanged: (_ locked: Bool) -> Void = { _ in }
     }
 
     struct Deaf {
@@ -255,8 +257,11 @@ final class HandsFreeEngine: @unchecked Sendable {
     private var live = false
     /// The consumer the user is always listening to; nil in split attention.
     private(set) var focus: String?
-    /// Always listening, to a consumer listening here.
-    private var conversation: Bool { focus.map { consumers[$0] != nil } ?? false }
+    /// Operator's lock: every word dropped but "Operator, unlock" (`HandsFreePhrases.Lock`). Split
+    /// attention while it holds, whatever `focus` says; unlocking leaves split attention.
+    private(set) var locked = false
+    /// Always listening, to a consumer listening here, and not locked.
+    private var conversation: Bool { !locked && (focus.map { consumers[$0] != nil } ?? false) }
     private var checking = 0
     /// Why the listener stands aside, while it does.
     private var standingAside: StandAside?
@@ -397,6 +402,30 @@ final class HandsFreeEngine: @unchecked Sendable {
         publishState()
     }
 
+    /// Locked or unlocked, as another source or the host says it is now. No cue.
+    func setLocked(_ on: Bool, why: String) {
+        guard on != locked else { return }
+        locked = on
+        listener.setConversation(conversation)
+        deps.log(on ? "locked (\(why)): nothing heard but \"Operator, unlock\"" : "unlocked (\(why)): split attention")
+        deps.record("lock", ["locked": on, "why": why])
+        publishState()
+    }
+
+    /// The lock, changed by a command here: split attention either way, for every other source to follow.
+    private func changeLock(_ on: Bool, why: String) {
+        changeFocus(nil, why: why)
+        let was = locked
+        setLocked(on, why: why)
+        if locked != was { deps.lockChanged(locked) }
+    }
+
+    /// The user's attention and lock, as a source lost a moment ago left them (`HandsFreeService`).
+    struct Attention: Equatable {
+        var focus: String?
+        var locked: Bool
+    }
+
     /// A change made here — a command, or the source coming on — for every other source to follow.
     private func changeFocus(_ next: String?, why: String) {
         let was = focus
@@ -406,8 +435,10 @@ final class HandsFreeEngine: @unchecked Sendable {
 
     /// The source is delivering audio. Turning it on starts it always
     /// listening to its owner, so the first words need no trigger word;
-    /// `reopened` (a stalled source back) leaves attention as it was.
-    func sourceStarted(reopened: Bool = false) {
+    /// `reopened` (a stalled source back) leaves attention as it was;
+    /// `restoring` puts back what a source lost a moment ago had (a phone call
+    /// took the phone away), instead of always listening.
+    func sourceStarted(reopened: Bool = false, restoring: Attention? = nil) {
         guard !live, stopping == nil else { return }
         live = true
         firstLevels = true
@@ -418,7 +449,14 @@ final class HandsFreeEngine: @unchecked Sendable {
         if phase == .off { setPhase(.listening) }
         deps.log("listening for \(consumers.values.flatMap { $0 }.sorted().map { "\"\($0)\"" }.joined(separator: ", "))")
         deps.record("source", ["listening": true])
-        if !reopened {
+        if let restoring, !reopened {
+            changeFocus(restoring.focus, why: "restored: the source was lost a moment ago")
+            if restoring.locked != locked {
+                setLocked(restoring.locked, why: "restored: the source was lost a moment ago")
+                deps.lockChanged(locked)
+            }
+            emit(nil, .cue(.ready))
+        } else if !reopened {
             changeFocus(owner, why: "hands-free on")
             emit(nil, .cue(.ready))
         }
@@ -632,6 +670,12 @@ final class HandsFreeEngine: @unchecked Sendable {
         // Always listening, words for another consumer go to it; the rest to the focus.
         let client: String? = window ? (verdict.addressee ?? focus ?? owner) : verdict.addressee
         var match = window ? verdict.words : client != nil
+        // Locked: only Operator, by name, is heard at all — for "Operator, unlock". Nothing else is told.
+        let lockedOut = locked && verdict.addressee != OperatorAgent.name
+        if lockedOut {
+            match = false
+            deps.record("locked-out", ["heard": heard])
+        }
         var echoRejected = false
         if match, throughEcho, deps.isEcho(heard) {
             echoRejected = true
@@ -648,11 +692,11 @@ final class HandsFreeEngine: @unchecked Sendable {
                                           "spokeMs": candidate.spokeMs, "overVoice": overVoice]
         if throughEcho { checkDetail["throughEcho"] = true }
         deps.record("check", checkDetail)
-        if !match, !window, phase == .listening, live {
+        if !match, !window, !lockedOut, phase == .listening, live {
             emit(nil, .notTrigger(heard: heard, throughEcho: throughEcho, echo: echoRejected))
         }
         // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
-        if !match, !window, phase == .listening, live, !throughEcho {
+        if !match, !window, !lockedOut, phase == .listening, live, !throughEcho {
             if verdict.quiet != nil {
                 // Perhaps a quiet phrase, which needs no consumer's word: wait for it to end, then check the whole of it.
                 deps.log("it may be a quiet phrase: checking the whole of it once it ends")
@@ -668,7 +712,8 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         // Said over a voice on this source — the owner's, or a consumer's Voice Operator speaks for: cut it off, dated to when they began.
         let state = sourceState()
-        let interrupting = state.clientSpeaking || state.voiceOperatorSpeaking
+        // Locked, nobody's voice is cut off: "Operator, unlock" is said over it.
+        let interrupting = !locked && (state.clientSpeaking || state.voiceOperatorSpeaking)
         // Whose voice it is: a consumer Voice Operator is speaking for, else the owner's.
         let speaker = state.speakingClient.flatMap { consumers[$0] != nil ? $0 : nil } ?? owner
         if interrupting {
@@ -777,6 +822,11 @@ final class HandsFreeEngine: @unchecked Sendable {
             TranscriptTiming(startedAt: utterance.startedAt, words: $0)
         }
         let trigger = addressed ? words.first : nil
+        let lock = utterance.client == OperatorAgent.name ? HandsFreePhrases.lock(text, operatorWords: words) : nil
+        if locked || lock != nil {
+            lockedWords(utterance, lock: lock, chars: text.count)
+            return
+        }
         switch command {
         case .alwaysListening: changeFocus(utterance.client, why: "\"always listening\"")
         case .stopListening: changeFocus(nil, why: "\"stop listening\"")
@@ -797,6 +847,22 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         deps.record("transcribed", ["client": utterance.client, "addressed": addressed,
                                     "command": command.map { $0.rawValue as Any } ?? NSNull()])
+        cueMode()
+    }
+
+    /// Words transcribed while locked, or a lock command: "Operator, lock" locks,
+    /// "Operator, unlock" unlocks, and anything else said while locked is
+    /// dropped — no consumer is told, Operator included. Either way the cue for split attention.
+    private func lockedWords(_ utterance: Utterance, lock: HandsFreePhrases.Lock?, chars: Int) {
+        switch lock {
+        case .lock?: changeLock(true, why: "\"Operator, lock\"")
+        case .unlock?: changeLock(false, why: "\"Operator, unlock\"")
+        case nil:
+            deps.log("\(chars) chars dropped: locked")
+            deps.record("dropped-locked", ["client": utterance.client, "chars": chars])
+        }
+        deps.record("transcribed", ["client": utterance.client, "addressed": utterance.addressed,
+                                    "command": lock.map { $0.rawValue as Any } ?? NSNull(), "locked": locked])
         cueMode()
     }
 
@@ -1098,7 +1164,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     private func publishState() {
         let aside = phase == .listening && live ? standingAside : nil
         let state = Event.state(phase: phase, conversation: conversation, checking: checking > 0, standingAside: aside,
-                                focus: focus)
+                                focus: focus, locked: locked)
         guard state != lastState else { return }
         lastState = state
         emit(nil, state)

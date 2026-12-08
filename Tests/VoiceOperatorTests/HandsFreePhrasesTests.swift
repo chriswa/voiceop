@@ -81,7 +81,8 @@ final class HandsFreePhrasesTests: XCTestCase {
         for text in ["Control, shutdown.", "Control shut down", "control. Shut down!", "Control — shut-down", "CONTROL, SHUTDOWN",
                      "Shutdown.", "Stop talking.", "Control, stop talking", "Stop conversation.", "Stop the conversation",
                      "End conversation.", "Control, end the conversation.", "Let me turn this off.", "Lemme turn this off",
-                     "Let me turn this thing off.", "Control, let me turn this thing off"] {
+                     "Let me turn this thing off.", "Control, let me turn this thing off",
+                     "And conversation.", "Control, and conversation.", "And the conversation", "Okay, and conversation."] {
             XCTAssertEqual(HandsFreePhrases.command(text, words: words), .quiet, text)
         }
     }
@@ -91,7 +92,7 @@ final class HandsFreePhrasesTests: XCTestCase {
                      "Control, shutdown, then tell Kevin", "", "Let me turn this off and on again.",
                      "let me turn this off for you", "So let me turn this off.", "Let me turn it off.",
                      "Control.", "Control, control.", "Stop talking to Kevin.", "Is it always listening?",
-                     "Open the sidebar."] {
+                     "Open the sidebar.", "And conversation with Ruth.", "Tea and conversation."] {
             XCTAssertNil(HandsFreePhrases.command(text, words: words), text)
         }
     }
@@ -103,7 +104,9 @@ final class HandsFreePhrasesTests: XCTestCase {
         for heard in ["Let me", "Let me turn", "let me turn this", "Lemme turn", "Stop", "Stop the", "End", "Shut"] {
             XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet(heard), .start, heard)
         }
-        for heard in ["", "Let", "Control.", "Control, let me turn this off.", "Let me think", "Stop it", "Ending",
+        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("And conversation."), .whole)
+        XCTAssertEqual(HandsFreePhrases.wakeFreeQuiet("And the"), .start)
+        for heard in ["", "Let", "And", "Control.", "Control, let me turn this off.", "Let me think", "Stop it", "Ending",
                       "Let us turn", "Let me turn this off now", "Please let me", "Stop listening"] {
             XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
         }
@@ -139,4 +142,17 @@ final class HandsFreePhrasesTests: XCTestCase {
             XCTAssertNil(HandsFreePhrases.wakeFreeQuiet(heard), heard)
         }
     }
+
+    func testOperatorLockAndUnlock() {
+        let op = ["operator"]
+        XCTAssertEqual(HandsFreePhrases.lock("Operator, lock.", operatorWords: op), .lock)
+        XCTAssertEqual(HandsFreePhrases.lock("Operator unlock", operatorWords: op), .unlock)
+        XCTAssertEqual(HandsFreePhrases.lock("Okay Operator, unlock.", operatorWords: op), .unlock)
+        XCTAssertEqual(HandsFreePhrases.lock("Operator, um, unlock.", operatorWords: op), .unlock)
+        for text in ["Unlock.", "Lock", "Control, unlock", "Operator, unlock the door.", "Operator, lock it",
+                     "Operator.", "Operator, what's unlocked?"] {
+            XCTAssertNil(HandsFreePhrases.lock(text, operatorWords: op), text)
+        }
+    }
 }
+

@@ -1012,12 +1012,26 @@ listening", "Um, stop talking"; 2026-12-07):
   consumer it was said to gets the focus ("Control, sidebar").
 - `stop-listening` — "stop listening": split attention.
 - `quiet` — "stop talking", "stop (the) conversation", "end (the)
-  conversation", "shutdown", "let me turn this off", "let me turn this thing
+  conversation" ("and conversation", as dictation writes it), "shutdown", "let me turn this off", "let me turn this thing
   off": split attention, and the consumer goes quiet (its voice off, its
   replies off — its own business). Said with a consumer's word, to that one;
   without, to every consumer — and heard without one even in split attention:
   speech that starts like one is watched until it ends, and checked whole.
   Hands-free stays on.
+
+**Operator's lock** (2026-12-07), a level above split attention, against
+stray voices: "Operator, lock" drops every word — no consumer's word, no
+command, no quiet phrase, no cut-in — until "Operator, unlock", which leaves
+split attention. Said to Operator by name only, so a bare "unlock" does
+nothing (`HandsFreePhrases.Lock`, `HandsFreeEngine.locked`). Like attention it
+is the user's: every source follows it, a source coming on while another is
+locked starts locked, and `state` carries `locked`.
+
+**A stream lost, not turned off** — its resume window ran out, as when a
+phone call takes the phone away for minutes — leaves its attention and lock
+behind for `HandsFreeService.restoreWindow` (two hours): the same client and
+device starting a stream again comes back to them, not to always listening.
+Turning hands-free off forgets them.
 
 As each utterance's words are transcribed — commands included — the source's
 owner gets the cue for the mode the user is now in: `alwaysListening` (no word

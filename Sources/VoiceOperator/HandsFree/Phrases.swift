@@ -113,7 +113,7 @@ enum HandsFreePhrases {
     /// - `stopListening`: back to split attention.
     /// - `quiet`: "stop talking", "stop (the) conversation", "end (the)
     ///   conversation", "shutdown", "let me turn this off", "let me turn this
-    ///   thing off" — the consumer is told to go quiet (to every consumer, said
+    ///   thing off" ("and conversation" as dictation writes "end conversation") — the consumer is told to go quiet (to every consumer, said
     ///   without a word), and attention goes back to split. Said without a
     ///   consumer's word, these are heard even in split attention.
     enum Command: String, Sendable {
@@ -127,6 +127,8 @@ enum HandsFreePhrases {
     static let quietPhrases: [[String]] = [
         ["stop", "talking"], ["stop", "conversation"], ["stop", "the", "conversation"],
         ["end", "conversation"], ["end", "the", "conversation"],
+        // "End conversation" as dictation often writes it (2026-12-07); Spaceterm's list has it too.
+        ["and", "conversation"], ["and", "the", "conversation"],
         // "shutdown", "shut down" and "shut-down" are how dictation writes it.
         ["shutdown"], ["shut", "down"],
         ["let", "me", "turn", "this", "off"], ["let", "me", "turn", "this", "thing", "off"],
@@ -163,6 +165,26 @@ enum HandsFreePhrases {
         return nil
     }
 
+    /// Operator's lock (2026-12-07), a level above split attention: "Operator,
+    /// lock" drops every word but "Operator, unlock" until it is said. Said to
+    /// Operator by name only — a bare "unlock" is just words, which a lock
+    /// drops — and, like a command, only as the whole utterance, a lead-in
+    /// allowed before the name or the word ("Okay Operator, unlock").
+    enum Lock: String, Sendable {
+        case lock, unlock
+    }
+
+    /// The lock `text` — a whole transcript — asks for, if it is said to Operator (`operatorWords`).
+    static func lock(_ text: String, operatorWords: [String]) -> Lock? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard addressingWords(spokenWords(trimmed), words: operatorWords) > 0 else { return nil }
+        switch withoutLeadIn(phraseWords(body(trimmed, words: operatorWords))) {
+        case ["lock"]: return .lock
+        case ["unlock"]: return .unlock
+        default: return nil
+        }
+    }
+
     /// A burst heard in split attention, without a consumer's word, against
     /// the quiet phrases said without one: `.whole` — a phrase and nothing
     /// else; `.start` — the start of one, as the first second of it may be all
@@ -176,6 +198,8 @@ enum HandsFreePhrases {
         if quietPhrases.contains(words) { return .whole }
         // "Let" alone starts too much that is not "let me turn this off".
         if words == ["let"] { return nil }
+        // Nor "and", which starts far more than "and conversation".
+        if words == ["and"] { return nil }
         return quietPhrases.contains { $0.count > words.count && Array($0.prefix(words.count)) == words } ? .start : nil
     }
 

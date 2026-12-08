@@ -15,6 +15,8 @@ struct VoiceOperatorApp: App {
 
 enum Palette {
     static let magenta = Color(red: 1.0, green: 0.18, blue: 0.78)
+    /// Magenta washed 42% of the way to white: hands-free waiting for a name, as the Mac's menu bar shows it.
+    static let paleMagenta = Color(red: 1.0, green: 0.18 + 0.82 * 0.42, blue: 0.78 + 0.22 * 0.42)
     /// The dock's: the app icon's deep indigo, top to bottom.
     static let indigoTop = Color(red: 0.19, green: 0.12, blue: 0.42)
     static let indigoBottom = Color(red: 0.08, green: 0.05, blue: 0.20)
@@ -260,8 +262,8 @@ struct HandsFreeButton: View {
         .accessibilityLabel(Self.meaning(mode))
     }
 
-    /// What hands-free is doing, as the ring's colour — the Mac's menu-bar bullhorn's colours: a pastel
-    /// rainbow waiting for a name, a rainbow always listening, white checking speech for a name, red
+    /// What hands-free is doing, as the ring's colour — the Mac's menu-bar bullhorn's colours: pale
+    /// magenta waiting for a name, magenta always listening, white checking speech for a name, red
     /// taking words down, yellow sending them, green an agent speaking here, grey standing aside for
     /// our own voice; red and still, locked.
     enum Activity: CaseIterable {
@@ -270,8 +272,8 @@ struct HandsFreeButton: View {
         var style: AnyShapeStyle {
             switch self {
             case .off: AnyShapeStyle(Color.white.opacity(0.3))
-            case .waiting: AnyShapeStyle(AngularGradient(colors: Self.rainbow.map { $0.opacity(0.55) }, center: .center))
-            case .conversation: AnyShapeStyle(AngularGradient(colors: Self.rainbow, center: .center))
+            case .waiting: AnyShapeStyle(Palette.paleMagenta)
+            case .conversation: AnyShapeStyle(Palette.magenta)
             case .checking: AnyShapeStyle(Color.white)
             case .hearing, .locked: AnyShapeStyle(Color.red)
             case .sending: AnyShapeStyle(Color.yellow)
@@ -293,8 +295,6 @@ struct HandsFreeButton: View {
             case .locked: "Locked"
             }
         }
-
-        private static let rainbow: [Color] = [.red, .orange, .yellow, .green, .cyan, .blue, .purple, .pink, .red]
     }
 
     private var activity: Activity {
@@ -334,9 +334,10 @@ struct HandsFreeButton: View {
     static func fill(_ mode: Mode, hearing: Bool = false) -> Color {
         switch mode {
         case .disconnected: Color.black.opacity(0.35)
-        case .off: Color.white.opacity(0.14)
+        case .off: Color.white.opacity(0.08)
         case .locked: Color.red.opacity(0.22)
-        case .split, .always: Palette.magenta.opacity(hearing ? 1 : 0.85)
+        // On: lit but neutral, so the ring's colour — magenta, red, yellow… — is what reads.
+        case .split, .always: Color.white.opacity(0.24)
         }
     }
 

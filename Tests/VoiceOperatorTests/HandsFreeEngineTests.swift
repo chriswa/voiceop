@@ -901,16 +901,20 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(h.phase, .off)
     }
 
-    func testALostSourceMidDictationAbandonsIt() {
-        let h = harness()
-        h.hear(Sound.quiet(1500), Sound.speech(1500))
-        XCTAssertEqual(h.phase, .hearing)
-        h.engine.sourceStopped(final: true)
-        h.settle()
-        XCTAssertTrue(h.dictations[0].cancelled)
-        XCTAssertEqual(h.transcripts.count, 0)
-        XCTAssertEqual(h.recorded("ended").last?["reason"] as? String, "lost")
-        XCTAssertEqual(h.phase, .off)
+    func testALostSourceMidDictationSendsWhatWasSaid() {
+        // December 7: the phone app replaced mid-dictation, and 11 s of words were dropped.
+        for final in [true, false] {
+            let h = harness()
+            h.hear(Sound.quiet(1500), Sound.speech(1500))
+            XCTAssertEqual(h.phase, .hearing)
+            h.engine.sourceStopped(final: final)
+            h.settle()
+            XCTAssertFalse(h.dictations[0].cancelled, "final: \(final)")
+            XCTAssertTrue(h.dictations[0].finished, "final: \(final)")
+            XCTAssertEqual(h.transcripts.count, 1, "final: \(final)")
+            XCTAssertEqual(h.recorded("ended").last?["reason"] as? String, "source-lost")
+            XCTAssertEqual(h.phase, .off)
+        }
     }
 
     // MARK: Several clients on one source

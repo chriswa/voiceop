@@ -474,8 +474,8 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     ///
     /// Hands-free (`handsFree`) colours the icon only while the status has no
     /// colour of its own — so speech (green) and a Fn dictation win over it.
-    /// Listening, it is a rainbow: vivid in the conversation window, washed out
-    /// while the trigger word is needed.
+    /// Listening, it is magenta: vivid always listening, pale while the trigger
+    /// word is needed (`HandsFreeLook.tint`).
     static func icon(status: OperatorStatus, muted: Bool, style: TranscriptStyle = .normal,
                      degraded: Bool = false, handsFree: HandsFreeLook? = nil) -> NSImage {
         let showsDiscard = style.discard && (status == .listening || status == .commandListening)
@@ -488,18 +488,12 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         // be a template image even at idle.
         let look = status.tint == nil ? handsFree : nil
         let tint = status.tint ?? look?.tint
-        let rainbow = look != nil && tint == nil ? rainbowGradient(pastel: look == .waiting) : nil
-        let template = tint == nil && rainbow == nil && !muted && !degraded
+        let template = tint == nil && !muted && !degraded
         let color = tint ?? .labelColor
         let badges = badgesVisible(status: status, style: style)
         let image = NSImage(size: symbol.size, flipped: false) { rect in
             symbol.draw(in: rect)
-            if let rainbow {
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current?.compositingOperation = .sourceAtop
-                rainbow.draw(in: rect, angle: 0)
-                NSGraphicsContext.restoreGraphicsState()
-            } else if !template { color.set(); rect.fill(using: .sourceAtop) }
+            if !template { color.set(); rect.fill(using: .sourceAtop) }
             if muted {
                 color.setStroke()
                 let path = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)); path.lineWidth = 1.5; path.stroke()
@@ -515,20 +509,6 @@ final class MenuBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         // image even when the status itself would have been.
         image.isTemplate = template && !badges
         return image
-    }
-
-    /// Red to violet, left to right; `pastel` washed 42% of the way to white — any further and it vanishes on a light menu bar.
-    private nonisolated static func rainbowGradient(pastel: Bool) -> NSGradient? {
-        // Full: saturated primaries in Display P3, past what sRGB can show, on the screens that can.
-        let hues: [(CGFloat, CGFloat, CGFloat)] = [(1, 0, 0.1), (1, 0.45, 0), (1, 0.9, 0), (0, 0.9, 0.2),
-                                                   (0, 0.4, 1), (0.6, 0, 1)]
-        guard pastel else {
-            return NSGradient(colors: hues.map { r, g, b in NSColor(displayP3Red: r, green: g, blue: b, alpha: 1) })
-        }
-        let wash: CGFloat = 0.42
-        return NSGradient(colors: hues.map { r, g, b in
-            NSColor(srgbRed: r + (1 - r) * wash, green: g + (1 - g) * wash, blue: b + (1 - b) * wash, alpha: 1)
-        })
     }
 
     /// The badges describe the dictation being recorded, so they show only while

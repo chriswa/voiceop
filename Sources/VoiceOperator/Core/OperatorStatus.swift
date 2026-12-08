@@ -47,20 +47,21 @@ enum OperatorStatus: String, Equatable {
 }
 
 /// Hands-free on the Mac's microphone, as the menu-bar icon shows it while
-/// nothing else is: listening for the trigger word (a pastel rainbow),
-/// listening in the conversation window where no trigger word is needed (a
-/// rainbow), taking a dictation down (red, as a Fn dictation), and sending it
-/// (yellow, as transcribing). Speech, and anything a Fn dictation is doing,
+/// nothing else is: listening for the trigger word (pale magenta), always
+/// listening where no trigger word is needed (magenta — command mode's colour,
+/// free since Ctrl+Fn became hands-free's, December 7), taking a dictation down
+/// (red, as a Fn dictation), and sending it (yellow, as transcribing). Speech, and anything a Fn dictation is doing,
 /// wins over it: the icon goes back to hands-free's look when they are done.
 enum HandsFreeLook: Equatable {
     case waiting, conversation, hearing, sending
 
-    /// Its own colour, or nil for a rainbow (`MenuBarController.icon`).
+    /// Pale magenta is magenta washed 42% of the way to white — any further and it vanishes on a light menu bar.
     var tint: NSColor? {
         switch self {
         case .hearing: return .systemRed
         case .sending: return .systemYellow
-        case .waiting, .conversation: return nil
+        case .conversation: return NSColor(displayP3Red: 1, green: 0.18, blue: 0.78, alpha: 1)
+        case .waiting: return NSColor(srgbRed: 1, green: 0.18 + 0.82 * 0.42, blue: 0.78 + 0.22 * 0.42, alpha: 1)
         }
     }
 

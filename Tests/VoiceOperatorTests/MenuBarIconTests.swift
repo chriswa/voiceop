@@ -14,7 +14,10 @@ final class MenuBarIconTests: XCTestCase {
         }
         XCTAssertEqual(HandsFreeLook.hearing.tint, OperatorStatus.listening.tint)
         XCTAssertEqual(HandsFreeLook.sending.tint, OperatorStatus.transcribing.tint)
-        XCTAssertNil(HandsFreeLook.waiting.tint, "a rainbow")
+        // Magenta, command mode's colour before Ctrl+Fn became hands-free's: pale waiting for a name.
+        XCTAssertNotNil(HandsFreeLook.conversation.tint)
+        XCTAssertNotNil(HandsFreeLook.waiting.tint)
+        XCTAssertNotEqual(HandsFreeLook.waiting.tint, HandsFreeLook.conversation.tint)
     }
 
     /// Speech and a Fn dictation keep their own colours over hands-free: drawn

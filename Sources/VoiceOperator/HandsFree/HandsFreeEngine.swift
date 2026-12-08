@@ -477,7 +477,9 @@ final class HandsFreeEngine: @unchecked Sendable {
         live = false
         if final { stopping?.timer.cancel(); stopping = nil }
         deafTimer?.cancel()
-        if utterance != nil { end(.lost) }
+        // What was said before it went is sent (December 7: a phone app replaced mid-dictation lost
+        // 11 s of words); `stop` does the same on purpose, and only an empty one is dropped.
+        if utterance != nil { end(.sourceLost) }
         quietWatch = nil
         if phase == .listening { setPhase(.off) }
         deps.record("source", ["listening": false])
@@ -489,7 +491,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// transcript has gone out — or after `stopTimeoutMs`, the dictation then
     /// dropped — and the source has stopped for good. Nothing pushed after this
     /// is heard. With no dictation under way, `done` runs at once. A source
-    /// that is lost (`sourceStopped`) abandons a dictation instead.
+    /// that is lost (`sourceStopped`) sends what it had too, without waiting.
     func stop(then done: @escaping () -> Void) {
         if let first = stopping?.done {
             stopping?.done = { first(); done() }
@@ -762,7 +764,9 @@ final class HandsFreeEngine: @unchecked Sendable {
 
     /// `mini`: turn-1-mini said they had finished, and they stayed quiet `miniHoldMs`.
     /// `stopped`: turned off on purpose mid-dictation (`stop`).
-    private enum EndReason: String { case mini, silence, tooLong = "too-long", lost, stopped }
+    /// `sourceLost`: the source went mid-dictation — a phone's stream dropped (the app replaced, the
+    /// network gone), the Mac's microphone stalled — and what was heard up to then is sent, not dropped.
+    private enum EndReason: String { case mini, silence, tooLong = "too-long", lost, stopped, sourceLost = "source-lost" }
 
     /// After turn-1-mini first reaches its threshold in a silence, how long the
     /// quiet must go on before the dictation ends: speech in it cancels the ending.

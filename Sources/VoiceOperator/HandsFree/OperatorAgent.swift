@@ -69,6 +69,8 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         }
         let prompt = Self.prompt(question, agents: agents)
         Task { [weak self] in
+            // Thinking: the sonar on the phone app, as for Control, until the answer plays.
+            UserSpeech.working()
             let reply = await ClaudeSummarizer.askHaiku(prompt, tag: "voiceop-operator")
             self?.speak(reply ?? "Sorry, I couldn't get an answer just now.")
         }

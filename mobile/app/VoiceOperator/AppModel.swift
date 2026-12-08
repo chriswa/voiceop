@@ -196,6 +196,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     // MARK: - An agent thinking
 
     private var sonarBackstop: DispatchWorkItem?
+    private var sonarStart: DispatchWorkItem?
 
     /// `{"type":"pending-tone","on":…}`: an agent is working on an answer for the user here — Spaceterm's
     /// sonar while Control thinks — looped by the engine until told to stop, or a minute at most.
@@ -205,9 +206,21 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         let on = message["on"] as? Bool ?? false
         sonarBackstop?.cancel()
         sonarBackstop = nil
-        Cues.sonar(on, on: engine)
+        sonarStart?.cancel()
+        sonarStart = nil
         record.write("pending-tone", ["on": on])
-        guard on else { return }
+        guard on else {
+            Cues.sonar(false, on: engine)
+            return
+        }
+        // After a moment, as Spaceterm's sonar waits before its first ping: a quick answer needs none,
+        // and the cue for the words just taken down (which would stop it) has played by then. The
+        // engine drops it if speech has started meanwhile.
+        let start = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { if let self { Cues.sonar(true, on: self.engine) } }
+        }
+        sonarStart = start
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: start)
         let backstop = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated { if let self { Cues.sonar(false, on: self.engine) } }
         }

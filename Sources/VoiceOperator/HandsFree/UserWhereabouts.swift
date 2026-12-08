@@ -91,8 +91,18 @@ enum UserSpeech {
         case mac(SpeechJobManager.Result?)
     }
 
+    /// The sonar on the phone app while an agent works on an answer — thinking, or its voice being
+    /// made — if the user is on the phone. The app stops it when the speech starts (or after a minute).
+    /// Every consumer's wait for its voice gets it (`speak`); one thinking first says so itself:
+    /// Operator here, Earwig and Spaceterm over `POST /v1/user/pending-tone`.
+    static func working() {
+        HandsFreeService.shared.toPhoneSpeakerLater(["type": "pending-tone", "on": true, "tone": "sonar"])
+    }
+
     static func speak(parts: [SpeechJobManager.Part], client: String?) async -> Outcome {
         if case .phone(let device) = UserWhereabouts.shared.speechTarget {
+            // Its voice is being made: the sonar until the first sentence plays.
+            working()
             let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device)
             if case .accepted = spoken { return .device(spoken) }
             // Gone between the check and the call: the Mac instead.

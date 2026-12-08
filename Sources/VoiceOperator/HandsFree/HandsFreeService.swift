@@ -501,8 +501,18 @@ final class HandsFreeService: @unchecked Sendable {
         return .init(focus: nil, locked: engines.contains { $0 !== engine && $0.locked })
     }
 
+    /// The same, not waiting to know whether it went: safe from `queue` itself (Operator runs there).
+    func toPhoneSpeakerLater(_ message: [String: Any]) {
+        guard case .phone(let device) = UserWhereabouts.shared.speechTarget else { return }
+        queue.async { [self] in
+            connections.values.first(where: {
+                $0.role == .speaker && $0.client == UserSpeech.phoneClient && $0.device == device
+            })?.send(message)
+        }
+    }
+
     /// A message for the phone app's speaker connection — the sonar while an agent thinks — if the
-    /// user is on the phone and it is connected. Whether it went. From any thread.
+    /// user is on the phone and it is connected. Whether it went. From any thread but `queue`.
     func toPhoneSpeaker(_ message: [String: Any]) -> Bool {
         guard case .phone(let device) = UserWhereabouts.shared.speechTarget else { return false }
         return queue.sync {

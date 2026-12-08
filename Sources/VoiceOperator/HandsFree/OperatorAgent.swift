@@ -18,6 +18,8 @@ import os
 /// and it stops.
 final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     static let name = "operator"
+    /// How Apple's model hears "Operator" often enough to count as it: "Operators." (December 7).
+    static let aliases = ["operators"]
 
     /// The other consumers, by spoken name, and what each said it is for. Read on the service's queue.
     var agents: () -> [(name: String, description: String?)] = { [] }

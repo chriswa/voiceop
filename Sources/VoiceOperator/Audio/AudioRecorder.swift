@@ -422,7 +422,18 @@ final class AudioRecorder: @unchecked Sendable {
             self.lock.unlock()
             guard !stale else { return }
 
-            if let reason = self.openMic(trace: trace) {
+            var failure = self.openMic(trace: trace)
+            // -10868, the engine whose input went away under it: on December 7 the AirPods moved to
+            // the phone (Voice Operator's phone app took their microphone) and every Fn dictation
+            // failed so until the app restarted. A brand-new engine is what the restart gave it.
+            if let reason = failure, reason.contains("-10868") {
+                let ms = self.installFreshEngine()
+                Log.log(String(format: "recorder: the capture engine cannot start (-10868) — built a fresh one (%.0f ms), "
+                               + "trying again — %@", ms, OutputDevice.summary))
+                trace?.note("fresh engine after -10868")
+                failure = self.openMic(trace: trace)
+            }
+            if let reason = failure {
                 Log.log("recorder: engine start failed — \(reason)")
                 trace?.note("engine start failed: \(reason)")
                 self.reportStartFailure(reason, generation: recording)
@@ -539,7 +550,7 @@ final class AudioRecorder: @unchecked Sendable {
         // retry the same, until the app restarts — even when it was built fresh after the last speech
         // (October 29, 22:55, two dictations lost after hands-free let the AirPods' microphone go). A
         // brand-new engine is what a restart gave it, so build one here, once per open, and try that.
-        if let failure, failure.contains("-10868"), !freshEngineTried, OutputDevice.isWireless {
+        if let failure, failure.contains("-10868"), !freshEngineTried {
             let ms = installFreshEngine()
             Log.log(String(format: "recorder: the capture engine cannot start (-10868) — built a fresh one (%.0f ms), "
                            + "trying again — %@", ms, OutputDevice.summary))

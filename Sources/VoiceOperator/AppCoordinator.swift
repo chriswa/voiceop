@@ -225,6 +225,9 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
 
         hotkey.onStart = { [weak self] mode, trace in self?.arbiter.beginDictation(mode: mode, trace: trace) }
         hotkey.onStop = { [weak self] in self?.arbiter.endDictation(context: Self.frontmostContext()) }
+        UserWhereabouts.shared.onChange = { [weak self] place in
+            DispatchQueue.main.async { self?.applyMicrophonePolicy(reason: "the user is on the \(place.description)") }
+        }
         // Ctrl+Fn turns hands-free on the Mac's microphone on or off; its key-up ends nothing.
         arbiter.onHandsFreeChord = { [weak self] in
             self?.hotkey.dictationEndedElsewhere()
@@ -381,7 +384,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
     /// answer when that rule is on, the manual checkbox's otherwise. One place
     /// decides, so the menu's checkmark and the recorder can never disagree.
     private var shouldKeepMicrophoneOpen: Bool {
-        AudioPreferences.keepMicrophoneOpenForWireless
+        // On the phone, the AirPods' microphone is the phone's to have: holding it here kept them on
+        // the Mac, and the phone app's hands-free heard silence (December 7).
+        guard UserWhereabouts.shared.place == .mac else { return false }
+        return AudioPreferences.keepMicrophoneOpenForWireless
             ? OutputDevice.isWireless
             : AudioPreferences.keepMicrophoneOpen
     }

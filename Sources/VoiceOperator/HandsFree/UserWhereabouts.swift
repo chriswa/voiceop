@@ -32,6 +32,8 @@ final class UserWhereabouts: @unchecked Sendable {
     /// The phone app's speaker connection, when one is up: its device name.
     private let phoneSpeaker = OSAllocatedUnfairLock<String?>(initialState: nil)
     var log: (String) -> Void = { Log.log($0) }
+    /// The place changed, from any thread: the Mac lets the AirPods' microphone go while the user is on the phone.
+    var onChange: (Place) -> Void = { _ in }
 
     var place: Place { state.withLock { $0.place } }
 
@@ -41,7 +43,10 @@ final class UserWhereabouts: @unchecked Sendable {
             current = (place, why, Date())
             return changed
         }
-        if changed { log("user: on the \(place.description) (\(why))") }
+        if changed {
+            log("user: on the \(place.description) (\(why))")
+            onChange(place)
+        }
     }
 
     /// The phone app's speaker connected (`name`) or went (nil).

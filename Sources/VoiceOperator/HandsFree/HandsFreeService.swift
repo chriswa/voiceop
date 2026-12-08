@@ -74,7 +74,9 @@ final class HandsFreeService: @unchecked Sendable {
     private var phoneListenerHost: String?
     /// The consumer the user was last always listening to, not Operator: where a phone app's
     /// hands-free starts when nothing else says (`initialAttention`).
-    private var lastFocus: String?
+    private var lastFocus: String? = UserDefaults.standard.string(forKey: "handsFree.lastFocus") {
+        didSet { UserDefaults.standard.set(lastFocus, forKey: "handsFree.lastFocus") }
+    }
     private var connections: [ObjectIdentifier: Connection] = [:]
     /// Registered clients by name: their control connection and trigger word.
     private var clients: [String: Client] = [:]
@@ -224,7 +226,7 @@ final class HandsFreeService: @unchecked Sendable {
                     guard let self, let focus = engines.first?.focus else { return nil }
                     return clients[focus]?.words.first?.capitalized ?? focus
                 }
-                if register(OperatorAgent.name, trigger: OperatorAgent.name, aliases: nil, link: operatorAgent) == nil {
+                if register(OperatorAgent.name, trigger: OperatorAgent.name, aliases: OperatorAgent.aliases, link: operatorAgent) == nil {
                     operatorAgent.voice = HandsFreeVoices.shared.assign(OperatorAgent.name, kind: "male") ?? operatorAgent.voice
                 }
             }
@@ -996,6 +998,11 @@ final class HandsFreeService: @unchecked Sendable {
 
     private func end(_ session: StreamSession, why: String) {
         guard streams.removeValue(forKey: session.id) != nil else { return }
+        // The phone app's hands-free turned off, not lost or replaced: speech for the user back to the Mac.
+        if session.client == OperatorAgent.name, why != "lost", why != "replaced",
+           UserWhereabouts.shared.place == .phone(session.device) {
+            UserWhereabouts.shared.here(.mac, why: "hands-free off on the phone (\(why))")
+        }
         let key = Self.lostKey(session.client, session.device)
         if why == "lost" {
             lostAttention[key] = (.init(focus: session.engine.focus, locked: session.engine.locked), Date())

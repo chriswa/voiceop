@@ -168,8 +168,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             let why = message["why"] as? String ?? "?"
             record.write("hands-free-ended", ["why": why])
             phase = "off"
-            // Off at the Mac's word ("Operator, turn off hands-free", idle): the switch follows.
-            if why != "replaced" { handsFreeOn = false; handsFree.stop() }
+            // Off at the Mac's word — "Operator, turn off hands-free", idle, or Ctrl+Fn taking it to the
+            // Mac's microphone (`replaced`): the switch follows.
+            if handsFreeOn { handsFreeOn = false; handsFree.stop() }
         default:
             break
         }

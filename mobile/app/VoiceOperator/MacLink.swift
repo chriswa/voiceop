@@ -107,6 +107,11 @@ final class MacLink {
         if let tcp = parameters.defaultProtocolStack.transportProtocol as? NWProtocolTCP.Options {
             tcp.enableKeepalive = true
             tcp.keepaliveIdle = 10
+            // A dead link noticed in seconds, not minutes (December 8: cues for the network
+            // dropping): quiet, three missed probes 3 s apart; streaming, 10 s of audio unacknowledged.
+            tcp.keepaliveInterval = 3
+            tcp.keepaliveCount = 3
+            tcp.connectionDropTime = 10
             tcp.noDelay = true
         }
         let nw = NWConnection(host: NWEndpoint.Host(mac.host), port: port, using: parameters)
@@ -132,6 +137,14 @@ final class MacLink {
                 default:
                     break
                 }
+            }
+        }
+        // No route to the Mac at all (Wi-Fi gone, no signal): dropped now, not when TCP gives up.
+        nw.viabilityUpdateHandler = { [weak self, weak nw] viable in
+            MainActor.assumeIsolated {
+                guard !viable, let self, let nw, self.connection === nw, self.isOpen else { return }
+                self.log("\(self.label): no route to the Mac")
+                self.drop(scheduleRetry: true)
             }
         }
         nw.start(queue: .main)

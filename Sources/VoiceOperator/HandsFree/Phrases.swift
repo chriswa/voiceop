@@ -158,7 +158,8 @@ enum HandsFreePhrases {
 
     static let hangUpPhrases: [[String]] = [["hang", "up"], ["disconnect"], ["end", "call"], ["end", "the", "call"]]
     static let lockPhrases: [[String]] = [
-        ["lock"],
+        // "Operator locking." as dictation wrote it (December 8); "locked" the same way.
+        ["lock"], ["locking"], ["locked"],
         ["end", "conversation"], ["end", "the", "conversation"],
         // "End conversation" as dictation often writes it.
         ["and", "conversation"], ["and", "the", "conversation"],
@@ -166,7 +167,7 @@ enum HandsFreePhrases {
         // "shutdown", "shut down" and "shut-down" are how dictation writes it.
         ["shutdown"], ["shut", "down"],
     ]
-    static let unlockPhrases: [[String]] = [["unlock"]]
+    static let unlockPhrases: [[String]] = [["unlock"], ["unlocking"], ["unlocked"]]
 
     /// Lowercased letters-only words, "lemme" as dictation sometimes writes "let me".
     static func phraseWords(_ text: String) -> [String] {

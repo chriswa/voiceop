@@ -14,13 +14,17 @@ enum Cues {
         "alwaysListening": [(988, 0.08), (0, 0.03), (659, 0.12)],
         "splitAttention": [(784, 0.06), (0, 0.05), (784, 0.06), (0, 0.05), (1047, 0.20)],
         "error": [(330, 0.12), (0, 0.04), (262, 0.2)],
+        // The link to the Mac dropped while hands-free was on: a hollow fifth, falling twice; and
+        // back: the same rising. Low and soft, unlike the trombone of a restart.
+        "linkLost": [(587, 0.1), (0, 0.04), (392, 0.1), (0, 0.04), (294, 0.24)],
+        "linkBack": [(294, 0.1), (0, 0.04), (392, 0.1), (0, 0.04), (587, 0.24)],
         // Voice Operator on the Mac is restarting: the Mac's own cue, a trombone falling.
         "restarting": [(523, 0.16), (0, 0.05), (466, 0.16), (0, 0.05), (415, 0.16), (0, 0.05), (392, 0.42)],
         // "Operator, dictate …": a high sparkle, rising, a note left hanging; and its answer home.
         "dictationKept": [(2093, 0.07), (0, 0.02), (2349, 0.07), (0, 0.02), (2637, 0.07), (0, 0.02), (2349, 0.2)],
         "dictationCopied": [(2349, 0.07), (0, 0.02), (1976, 0.07), (0, 0.02), (2349, 0.07), (0, 0.02), (2093, 0.2)],
     ]
-    private static let haptics: [String: String] = ["dictationStart": "tap", "alwaysListening": "double", "splitAttention": "triple"]
+    private static let haptics: [String: String] = ["linkLost": "double", "dictationStart": "tap", "alwaysListening": "double", "splitAttention": "triple"]
     private static let speedup = 2.0
 
     /// Spaceterm's thinking sonar (`echoNotes`, thinking-cue.ts): B4 five times, each half the one

@@ -102,6 +102,10 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private var infoTimer: Timer?
     /// Siri turned hands-free on: Operator says "Listening." once it is (`announceListening`).
     private var listeningAnnouncedFor: Date?
+    /// The "linkLost" cue played, so "linkBack" follows when the Mac is reached again.
+    private var linkLostCued = false
+    /// When the Mac said it is restarting: the drop that follows has its own cue already.
+    private var macRestartingAt: Date?
 
     private init() {
         handsFree = HandsFreeSession(engine: engine)
@@ -115,10 +119,12 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         streamLink.onOpen = { [weak self] in
             self?.streamConnected = true
             self?.handsFree.transportOpened()
+            self?.linkCue(up: true)
         }
         streamLink.onClose = { [weak self] in
             self?.streamConnected = false
             self?.handsFree.transportClosed()
+            self?.linkCue(up: false)
         }
         streamLink.onLine = { [weak self] in self?.handsFree.receive(line: $0) }
 
@@ -223,6 +229,23 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         speakerLink.send(MacLink.json(["type": "operator-say", "what": "listening"]))
     }
 
+    /// The network to the Mac dropped, or came back, while hands-free is on: heard, since nothing
+    /// said meanwhile reaches anyone. A drop the Mac announced as a restart has its own cue.
+    private func linkCue(up: Bool) {
+        if up {
+            guard linkLostCued else { return }
+            linkLostCued = false
+            record.write("link-cue", ["up": true])
+            if handsFreeOn { Cues.play("linkBack", on: engine) }
+            return
+        }
+        guard handsFreeOn, !linkLostCued else { return }
+        if let at = macRestartingAt, Date().timeIntervalSince(at) < 20 { return }
+        linkLostCued = true
+        record.write("link-cue", ["up": false])
+        Cues.play("linkLost", on: engine)
+    }
+
     /// Every line Voice Operator sends on the stream, as it sent it.
     private func handsFreeLine(_ line: String) {
         guard let data = line.data(using: .utf8),
@@ -238,7 +261,10 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             askInfo()
             announceListeningIfReady()
         case "cue":
-            if let name = message["name"] as? String { Cues.play(name, on: engine) }
+            if let name = message["name"] as? String {
+                if name == "restarting" { macRestartingAt = Date() }
+                Cues.play(name, on: engine)
+            }
         case "heard":
             if let text = message["text"] as? String {
                 let entry = Heard(at: Date(), text: text, outcome: message["outcome"] as? String ?? "?",

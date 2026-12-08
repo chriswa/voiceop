@@ -129,11 +129,13 @@ final class HandsFreePhrasesTests: XCTestCase {
     func testOperatorLocksAndUnlocks() {
         for text in ["Operator, lock.", "Operator, end conversation.", "Operator, and conversation", "Operator, end the conversation.",
                      "Operator, stop talking.", "Operator, stop listening.", "Operator, shutdown.", "Operator, shut down",
-                     "Okay Operator, lock."] {
+                     "Okay Operator, lock.", "Operator locking.", "Operator, locked."] {
             XCTAssertEqual(command(text), .lock, text)
         }
         XCTAssertEqual(command("Operator unlock"), .unlock)
         XCTAssertEqual(command("Operator, um, unlock."), .unlock)
+        XCTAssertEqual(command("Operator unlocking."), .unlock)
+        XCTAssertEqual(command("Operator, unlocked."), .unlock)
     }
 
     func testOnlySaidToOperatorAndOnlyTheWholeUtterance() {

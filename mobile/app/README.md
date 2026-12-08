@@ -1,0 +1,42 @@
+# Voice Operator for iPhone
+
+Hands-free, speech for the user, and "Operator, dictate …" for the Action
+button, straight to Voice Operator on the Mac over Tailscale (2026-12-07).
+Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses.
+
+## Setting up
+
+1. `./install.sh` builds it and installs it on the one reachable iPhone with
+   Spaceterm on it (or the device named). Needs `Local.xcconfig` beside it
+   (`DEVELOPMENT_TEAM`, `PRODUCT_BUNDLE_IDENTIFIER`; not committed) and xcodegen.
+2. On the Mac, Voice Operator's menu → **Pair a Phone…** copies a
+   `voiceoperator://pair?…` link. Open it on the phone (AirDrop, or Universal
+   Clipboard and the app's **Paste from Clipboard**).
+3. The Tailscale app must be on, on both. Voice Operator listens on the Mac's
+   Tailscale address only (port 7395); the macOS firewall has to allow it
+   incoming connections.
+4. For the Action button: a shortcut of the app's **Get Last Dictation**, then
+   Shortcuts' **Copy to Clipboard**, chosen in Settings → Action Button.
+
+## How it works
+
+- **Two connections**, each Voice Operator's hands-free protocol after a token
+  line (`PhoneLink` on the Mac): the *stream* (hands-free's audio, as
+  Operator's own source, client `operator`) and the *speaker* (speech for the
+  user, client `voiceoperator`; it also answers `info` for the screen).
+- **Where speech goes** is Voice Operator's (`UserWhereabouts`): the last place
+  the user talked from. Hands-free on here, or words heard here, make it the
+  phone; a Fn dictation or typing to Control at the Mac makes it the Mac.
+- **Staying awake** (on by default): the speaker keeps the engine up, so the app
+  runs in the background and speech reaches it with the phone locked.
+- **Hands-free** starts from the switch, from Siri ("Start Voice Operator"),
+  or from `voiceoperator://hands-free` (Spaceterm's button, later). iOS opens no
+  microphone from the background, so each brings the app to the front.
+- **The record** is `Documents/events.jsonl` (Files → On My iPhone → Voice
+  Operator), timestamped like Voice Operator's hands-free decision log.
+
+## Not yet
+
+Spaceterm's microphone buttons borrowing hands-free's audio, Spaceterm's
+hands-free button opening this app, location and volume for agents (and
+Operator's tools for them), and a phone-call test.

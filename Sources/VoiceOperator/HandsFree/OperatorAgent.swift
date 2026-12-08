@@ -69,6 +69,7 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
 
     private func answer(_ question: String, agents: [(name: String, description: String?)], attention: String?) {
         if question.isEmpty { speak("Yes?"); return }
+        if Self.isMicCheck(question) { speak("Mic check."); return }
         if let reply = Self.immediateReply(question, names: agents.map(\.name), attention: attention) {
             speak(reply)
             return
@@ -102,6 +103,16 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
         guard addressed else { return false }
         let q = body.lowercased().replacingOccurrences(of: "-", with: " ")
         return q.contains("hands free off") || q.contains("turn off hands free")
+    }
+
+    /// "Operator, ping" or "mic check" — as dictation writes it: "mike check", "MIC check",
+    /// "M-I-C check", "M-I-K-E check", "microphone check" — and nothing else: answered "Mic check."
+    static func isMicCheck(_ question: String) -> Bool {
+        let said = HandsFreePhrases.withoutLeadIn(HandsFreePhrases.phraseWords(question))
+        let mic: Set<[String]> = [["mic"], ["mike"], ["mick"], ["m", "i", "c"], ["m", "i", "k", "e"], ["microphone"]]
+        if said == ["ping"] { return true }
+        guard said.last == "check" || said.last == "checks" || said.last == "checking" else { return false }
+        return mic.contains(Array(said.dropLast()))
     }
 
     /// What needs no model: listing who is here, and who has the user's attention.

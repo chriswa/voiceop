@@ -131,6 +131,10 @@ enum HandsFreePhrases {
     enum OperatorCommand: Equatable, Sendable {
         /// The consumer called, and what was said to it after its name, if anything.
         case call(String, message: String? = nil)
+        /// "Operator, tell Control (that) …" / "ask Control …": the message to that consumer, and the
+        /// user's attention left where it was (2026-12-08: "tell Control" went to Operator, which
+        /// could only say it couldn't).
+        case tell(String, message: String)
         case hangUp
         case lock
         case unlock
@@ -138,6 +142,7 @@ enum HandsFreePhrases {
         var name: String {
             switch self {
             case .call: "call"
+            case .tell: "tell"
             case .hangUp: "hang-up"
             case .lock: "lock"
             case .unlock: "unlock"
@@ -198,24 +203,33 @@ enum HandsFreePhrases {
     /// Courtesy after "call Control" that is no message for it.
     static let callCourtesies: Set<String> = ["please", "thanks", "thank", "you"]
 
+    static let relayVerbs: Set<String> = ["call", "tell", "ask"]
+
     /// "call Control" (a lead-in allowed before it), and whatever follows the name: a message for it,
-    /// unless it is only filler or courtesy ("call Control please").
+    /// unless it is only filler or courtesy ("call Control please"). "tell Control …" and "ask
+    /// Control …" the same, but only with a message, and a "that" after the name dropped.
     private static func call(_ body: String, consumers: [String: [String]]) -> OperatorCommand? {
         var words = spokenWords(body)
         var skipped = 0
-        if words.count > 2, phraseLeadIns.contains(words[0]), words[1] == "call" {
+        if words.count > 2, phraseLeadIns.contains(words[0]), relayVerbs.contains(words[1]) {
             words.removeFirst()
             skipped = 1
         }
-        guard words.count >= 2, words[0] == "call",
+        guard words.count >= 2, relayVerbs.contains(words[0]),
               let client = consumers.keys.sorted().first(where: { $0 != OperatorAgent.name && isWord(words[1], of: consumers[$0] ?? []) })
         else { return nil }
-        let rest = words.dropFirst(2)
-        let meant = withoutIgnored(Array(rest)).filter { !callCourtesies.contains($0) && !phraseLeadIns.contains($0) }
-        guard !meant.isEmpty else { return .call(client) }
-        var message = after(skipped + 2, wordsOf: body)
+        let verb = words[0]
+        var rest = Array(words.dropFirst(2))
+        var taken = skipped + 2
+        if verb != "call", rest.first == "that" {
+            rest.removeFirst()
+            taken += 1
+        }
+        let meant = withoutIgnored(rest).filter { !callCourtesies.contains($0) && !phraseLeadIns.contains($0) }
+        guard !meant.isEmpty else { return verb == "call" ? .call(client) : nil }
+        var message = after(taken, wordsOf: body)
         if let first = message.first, first.isLowercase { message = first.uppercased() + message.dropFirst() }
-        return .call(client, message: message)
+        return verb == "call" ? .call(client, message: message) : .tell(client, message: message)
     }
 
     /// What follows "dictate" in words said to Operator ("Operator, dictate see you at six" has the
@@ -241,11 +255,13 @@ enum HandsFreePhrases {
     static let spokenGuide: [[String: String]] = [
         // Synonyms share a row.
         ["group": "operator", "say": "Operator, call …"],
+        ["group": "operator", "say": "Operator, tell …  ·  ask …"],
         ["group": "operator", "say": "Operator, hang up  ·  disconnect  ·  end call"],
         ["group": "operator", "say": "Operator, lock  ·  end conversation  ·  stop talking  ·  stop listening  ·  shutdown"],
         ["group": "operator", "say": "Operator, unlock"],
         ["group": "operator", "say": "Operator, dictate …"],
         ["group": "operator", "say": "Operator, power  ·  battery"],
+        ["group": "operator", "say": "Operator, ping  ·  mic check"],
         ["group": "operator", "say": "Operator, who's here?"],
         ["group": "operator", "say": "Operator, who has my attention?"],
         ["group": "operator", "say": "Operator, turn off hands-free"],

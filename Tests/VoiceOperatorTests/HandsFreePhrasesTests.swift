@@ -97,6 +97,28 @@ final class HandsFreePhrasesTests: XCTestCase {
         XCTAssertNil(command("Operator, call Kevin, the build broke."))
     }
 
+    func testOperatorPassesAMessageOnWithoutMovingAttention() {
+        // December 8: "Operator, tell control that …" went to Operator, which could only say it couldn't.
+        XCTAssertEqual(command("Operator, tell control that I also want Beth to add a feature."),
+                       .tell("spaceterm", message: "I also want Beth to add a feature."))
+        XCTAssertEqual(command("Operator, ask Earwig what time it is"), .tell("earwig", message: "What time it is"))
+        XCTAssertEqual(command("Okay Operator, tell Patrol, the build broke."), .tell("spaceterm", message: "The build broke."))
+        for text in ["Operator, tell Control.", "Operator, tell Control please.", "Operator, tell Kevin hi.",
+                     "Operator, tell me a joke.", "Operator, ask Control that"] {
+            XCTAssertNil(command(text), text)
+        }
+    }
+
+    func testMicCheck() {
+        for text in ["ping", "Ping.", "mic check", "Mike check.", "MIC check", "M-I-C check", "M-I-K-E check",
+                     "Okay, mic check", "microphone check", "Mick check"] {
+            XCTAssertTrue(OperatorAgent.isMicCheck(text), text)
+        }
+        for text in ["check the mic", "ping Control", "mic", "check"] {
+            XCTAssertFalse(OperatorAgent.isMicCheck(text), text)
+        }
+    }
+
     func testOperatorHangsUp() {
         for text in ["Operator, hang up.", "Operator, disconnect.", "Operator, end call.", "Operator, end the call",
                      "Operators, hang up", "Okay Operator, hang up.", "Operator, um, disconnect"] {

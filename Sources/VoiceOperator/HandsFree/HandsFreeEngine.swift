@@ -854,12 +854,9 @@ final class HandsFreeEngine: @unchecked Sendable {
             case .call(let client, let message):
                 changeFocus(client, why: "\"Operator, call\"")
                 // Said in the same breath: for the agent called, as if said to it.
-                if let message {
-                    emit(client, .transcript(text: message, trigger: nil, body: message, interrupted: false,
-                                             reason: "call", command: nil, timing: nil))
-                    emit(nil, .heard(text: message, outcome: "sent", client: client))
-                    deps.log("\(message.count) chars said with the call, to \(client)")
-                }
+                if let message { relay(message, to: client, why: "call") }
+            case .tell(let client, let message):
+                relay(message, to: client, why: "tell")
             case .hangUp: changeFocus(nil, why: "\"Operator, hang up\"")
             case .unlock: changeLock(false, why: "\"Operator, unlock\"")
             case .lock:
@@ -871,6 +868,14 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         deps.record("transcribed", ["client": utterance.client, "addressed": true, "command": command.name, "locked": locked])
         cueMode()
+    }
+
+    /// Words Operator was asked to pass on, to `client` as if said to it.
+    private func relay(_ message: String, to client: String, why: String) {
+        emit(client, .transcript(text: message, trigger: nil, body: message, interrupted: false,
+                                 reason: why, command: nil, timing: nil))
+        emit(nil, .heard(text: message, outcome: "sent", client: client))
+        deps.log("\(message.count) chars passed on (\(why)) to \(client)")
     }
 
     /// The cue for the mode the user is in: whether the next words need a consumer's word.

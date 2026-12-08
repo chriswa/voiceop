@@ -373,6 +373,9 @@ final class HandsFreeService: @unchecked Sendable {
             let name = clients[client]?.words.first?.capitalized ?? client.capitalized
             let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
             Task { await UserSpeech.speakAndWait(parts: [.init(text: "\(name) here.", voice: voice)], client: client) }
+        case .tell:
+            // The agent answers for itself.
+            break
         case .hangUp:
             Task { await UserSpeech.speakAndWait(parts: [.init(text: "Disconnected.", voice: operatorVoice)], client: OperatorAgent.name) }
         case .lock:

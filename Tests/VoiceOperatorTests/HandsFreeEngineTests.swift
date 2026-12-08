@@ -1170,6 +1170,15 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(h.told, ["command:call"])
     }
 
+    func testTellPassesTheMessageOnAndLeavesAttentionWhereItWas() {
+        let h = withOperator()
+        h.engine.setFocus(nil, why: "test")
+        h.say("Operator, tell Control that the build is done.")
+        XCTAssertNil(h.engine.focus)
+        XCTAssertEqual(h.transcripts.filter { $0.client == "spaceterm" }.map(\.text), ["The build is done."])
+        XCTAssertEqual(h.told, ["command:tell"])
+    }
+
     func testOperatorsCommandIsToldBeforeTheLockSoItsAnswerComesFirst() {
         let h = withOperator()
         h.say("Operator, call Control.")

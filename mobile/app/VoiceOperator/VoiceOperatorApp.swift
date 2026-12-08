@@ -247,6 +247,7 @@ struct BottomBar: View {
         // The phrase that set it, to bring "Operator, unlock" to mind.
         if model.locked { return "Operator lock" }
         guard model.handsFreeOn else { return model.streamConnected ? "Hands-free off" : "Not connected" }
+        if model.handsFreeStarting { return model.streamConnected ? "Starting the microphone…" : "Reaching the Mac…" }
         if let name = model.name(of: model.focus) { return name }
         return "Say a name first"
     }
@@ -311,9 +312,16 @@ struct HandsFreeButton: View {
             model.setHandsFree(!model.handsFreeOn, why: "the button")
         } label: {
             ZStack {
-                Circle().fill(Self.fill(mode, hearing: model.phase == "hearing"))
-                Circle().stroke(activity.style, lineWidth: model.handsFreeOn ? 6 : 2)
-                Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode))
+                Circle().fill(model.handsFreeStarting ? Color.white.opacity(0.1) : Self.fill(mode, hearing: model.phase == "hearing"))
+                if model.handsFreeStarting {
+                    // Not listening yet: the mode's icon faint, inside a dashed ring — still, as the
+                    // rest of the button is, until the microphone is up and Voice Operator listening.
+                    Circle().stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 4, dash: [6, 7]))
+                    Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode)).opacity(0.35)
+                } else {
+                    Circle().stroke(activity.style, lineWidth: model.handsFreeOn ? 6 : 2)
+                    Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode))
+                }
                 if model.handsFreeOn && model.standingAside != nil {
                     Image(systemName: "speaker.slash.fill").font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white).padding(6).background(Circle().fill(.gray))
@@ -325,7 +333,7 @@ struct HandsFreeButton: View {
         }
         .buttonStyle(.plain)
         .disabled(mode == .disconnected)
-        .accessibilityLabel(Self.meaning(mode))
+        .accessibilityLabel(model.handsFreeStarting ? "Starting — not listening yet" : Self.meaning(mode))
     }
 
     /// What is happening, as the ring's colour — and only that: the mode is the icon. Quiet (a faint
@@ -498,6 +506,18 @@ struct SettingsView: View {
                             .background(Circle().fill(Palette.indigoTop))
                             Text(HandsFreeButton.meaning(mode))
                         }
+                    }
+                }
+                Section("Starting") {
+                    HStack(spacing: 14) {
+                        ZStack {
+                            Circle().fill(Color.white.opacity(0.1))
+                            Circle().stroke(Color.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 3.5]))
+                            WalkieTalkie().frame(width: 12, height: 20).foregroundStyle(.white).opacity(0.35)
+                        }
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Palette.indigoTop))
+                        Text("Dashed and faint: not listening yet — the microphone is starting")
                     }
                 }
                 Section("The ring") {

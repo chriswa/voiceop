@@ -73,6 +73,14 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var checking = false
     /// An agent's voice is playing on this phone.
     @Published private(set) var speaking = false
+    /// The microphone is running and delivering (the engine's `running`).
+    @Published private(set) var micRunning = false
+
+    /// Hands-free is on but not listening yet: the microphone still being negotiated (AirPods take
+    /// seconds), the Mac not yet answering, or the stream reconnecting.
+    var handsFreeStarting: Bool {
+        handsFreeOn && (!micRunning || !streamConnected || !["listening", "hearing", "sending"].contains(phase))
+    }
     /// A newer build staged on the Mac (`PhoneUpdate` there), installed when the user asks.
     @Published private(set) var updateVersion: String?
     /// Asked for it: the Mac is installing, which closes this app.
@@ -381,6 +389,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     func engine(_ e: VoiceAudioEngine, captured pcm16k: Data) {}
     func engine(_ e: VoiceAudioEngine, state: [String: Any]) {
         if let type = state["outputType"] as? String, type != outputType { outputType = type }
+        let running = state["running"] as? Bool ?? false
+        if running != micRunning { micRunning = running }
         let silent = state["silentInput"] as? Bool ?? false
         if silent != silentInput { silentInput = silent }
         let playing = e.playback.speech && e.playback.on

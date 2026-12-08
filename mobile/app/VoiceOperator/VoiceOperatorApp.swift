@@ -179,7 +179,7 @@ struct BottomBar: View {
         // The phrase that set it, to bring "Operator, unlock" to mind.
         if model.locked { return "Operator lock" }
         guard model.handsFreeOn else { return model.streamConnected ? "Hands-free off" : "Not connected" }
-        if let name = model.name(of: model.focus) { return "Listening to \(name)" }
+        if let name = model.name(of: model.focus) { return name }
         return "Say a name first"
     }
 
@@ -222,11 +222,10 @@ struct StatusColumn: View {
 
 /// The big button: tap to turn hands-free on or off. Its icon is the mode — the one thing to see at a
 /// glance: no Mac (dark, disabled), off (an ear), split attention (a walkie-talkie: say a name, then
-/// talk), always listening (a handset: just talk), locked (a padlock). Its ring pulses while words are
-/// taken down, and a badge says when it stands aside for our own voice.
+/// talk), always listening (a handset: just talk), locked (a padlock). Its ring's colour is what hands-free is
+/// doing (`Activity`), and a badge says when it stands aside for our own voice. Nothing moves.
 struct HandsFreeButton: View {
     @ObservedObject var model: AppModel
-    @State private var pulse = false
 
     enum Mode: CaseIterable { case disconnected, off, split, always, locked }
 
@@ -246,8 +245,6 @@ struct HandsFreeButton: View {
             ZStack {
                 Circle().fill(Self.fill(mode, hearing: model.phase == "hearing"))
                 Circle().stroke(activity.style, lineWidth: model.handsFreeOn ? 6 : 2)
-                    .scaleEffect(activity == .hearing && pulse ? 1.12 : 1)
-                    .opacity(activity == .hearing && pulse ? 0.45 : 1)
                 Self.icon(mode, size: 40).foregroundStyle(Self.iconColor(mode))
                 if model.handsFreeOn && model.standingAside != nil {
                     Image(systemName: "speaker.slash.fill").font(.system(size: 16, weight: .bold))
@@ -261,13 +258,6 @@ struct HandsFreeButton: View {
         .buttonStyle(.plain)
         .disabled(mode == .disconnected)
         .accessibilityLabel(Self.meaning(mode))
-        .onChange(of: model.phase) { _, phase in
-            if phase == "hearing" {
-                withAnimation(.easeInOut(duration: 0.6).repeatForever()) { pulse = true }
-            } else {
-                withAnimation(.default) { pulse = false }
-            }
-        }
     }
 
     /// What hands-free is doing, as the ring's colour — the Mac's menu-bar bullhorn's colours: a pastel

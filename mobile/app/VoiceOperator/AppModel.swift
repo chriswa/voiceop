@@ -32,7 +32,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     struct Phrase: Identifiable, Equatable {
         var id: String { say }
         let say: String
-        let does: String
+        /// `control` (attention and quiet) or `operator`.
+        let group: String
     }
 
     @Published private(set) var mac: PairedMac?
@@ -209,8 +210,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                          description: a["description"] as? String)
         }
         phrases = (message["phrases"] as? [[String: String]] ?? []).compactMap { p in
-            guard let say = p["say"], let does = p["does"] else { return nil }
-            return Phrase(say: say, does: does)
+            guard let say = p["say"] else { return nil }
+            return Phrase(say: say, group: p["group"] ?? "control")
         }
         if let attention = message["attention"] as? [String: Any], !handsFreeOn {
             focus = attention["focus"] as? String

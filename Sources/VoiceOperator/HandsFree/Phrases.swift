@@ -203,21 +203,23 @@ enum HandsFreePhrases {
         return first.uppercased() + rest.dropFirst()
     }
 
-    /// What can be said, for a screen to list (the phone app's): each phrase as said, and what it
-    /// does. `{name}` stands for a consumer's word. Kept beside the phrases it describes.
+    /// What can be said, for a screen to list (the phone app's), in two groups: `control` — the
+    /// phrases that move attention or quiet an agent — and `operator`. Phrases only, to be read at a
+    /// glance. Kept beside the phrases it lists.
     static let spokenGuide: [[String: String]] = [
-        ["say": "{name}, …", "does": "Talk to that agent. In split attention, every request starts with its name."],
-        ["say": "Always listening  ·  sidebar", "does": "Everything you say goes to the agent you last named, no name needed."],
-        ["say": "Stop listening", "does": "Split attention: only words that start with a name are heard."],
-        ["say": "Stop talking  ·  end conversation  ·  shutdown  ·  let me turn this off",
-         "does": "The agent goes quiet at once, and you are in split attention. Works without a name."],
-        ["say": "Operator, lock", "does": "Ignore everything until \"Operator, unlock\" — for stray voices."],
-        ["say": "Operator, unlock", "does": "Back to split attention."],
-        ["say": "Operator, dictate …", "does": "Keep the words for the clipboard instead of sending them to anyone."],
-        ["say": "Operator, who's here?", "does": "Which agents are listening, and their names."],
-        ["say": "Operator, who has my attention?", "does": "Who your words go to without a name."],
-        ["say": "Operator, turn off hands-free", "does": "Hands-free off on every device."],
-        ["say": "Okay / hey / um before any of these", "does": "Ignored: \"Okay, stop listening\" works."],
+        ["group": "control", "say": "Always listening"],
+        ["group": "control", "say": "Sidebar"],
+        ["group": "control", "say": "Stop listening"],
+        ["group": "control", "say": "Stop talking"],
+        ["group": "control", "say": "End conversation"],
+        ["group": "control", "say": "Shutdown"],
+        ["group": "control", "say": "Let me turn this off"],
+        ["group": "operator", "say": "Operator, lock"],
+        ["group": "operator", "say": "Operator, unlock"],
+        ["group": "operator", "say": "Operator, dictate …"],
+        ["group": "operator", "say": "Operator, who's here?"],
+        ["group": "operator", "say": "Operator, who has my attention?"],
+        ["group": "operator", "say": "Operator, turn off hands-free"],
     ]
 
     /// A burst heard in split attention, without a consumer's word, against

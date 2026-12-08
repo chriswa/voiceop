@@ -150,13 +150,16 @@ struct HomeView: View {
         }
     }
 
-    private var phrasesSection: some View {
-        Section("Things you can say") {
-            ForEach(model.phrases) { phrase in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(phrase.say).font(.callout.weight(.medium))
-                    Text(phrase.does).font(.caption).foregroundStyle(.secondary)
-                }
+    /// Phrases only, to be read at a glance: attention and quiet, then Operator's.
+    @ViewBuilder private var phrasesSection: some View {
+        phraseGroup("Control phrases", group: "control")
+        phraseGroup("Operator", group: "operator")
+    }
+
+    private func phraseGroup(_ title: String, group: String) -> some View {
+        Section(title) {
+            ForEach(model.phrases.filter { $0.group == group }) { phrase in
+                Text(phrase.say).font(.callout.weight(.medium))
             }
         }
     }

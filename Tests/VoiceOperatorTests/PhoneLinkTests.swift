@@ -68,6 +68,6 @@ final class OperatorDictateTests: XCTestCase {
         let said = HandsFreePhrases.spokenGuide.compactMap { $0["say"] }
         XCTAssertTrue(said.contains("Operator, lock"))
         XCTAssertTrue(said.contains("Operator, dictate …"))
-        XCTAssertTrue(HandsFreePhrases.spokenGuide.allSatisfy { $0["does"]?.isEmpty == false })
+        XCTAssertTrue(HandsFreePhrases.spokenGuide.allSatisfy { ["control", "operator"].contains($0["group"] ?? "") })
     }
 }

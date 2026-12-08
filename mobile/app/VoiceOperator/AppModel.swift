@@ -274,6 +274,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         switch type {
         case "state":
             phase = message["phase"] as? String ?? phase
+            applySonar()
             focus = message["focus"] as? String
             locked = message["locked"] as? Bool ?? false
             standingAside = message["standingAside"] as? String
@@ -377,6 +378,23 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
     /// `{"type":"pending-tone","on":…}`: an agent is working on an answer for the user here — Spaceterm's
     /// sonar while Control thinks — looped by the engine until told to stop, or a minute at most.
+    /// An agent is thinking: the sonar is asked for (`pending-tone`).
+    private var sonarWanted = false
+    private var sonarPlaying = false
+
+    /// The sonar plays while it is asked for and the user is not dictating: never over their words
+    /// (December 8: it pinged through a dictation, an agent thinking while they spoke). It comes
+    /// back when they finish, if the agent is still thinking.
+    private func applySonar() {
+        let play = sonarWanted && !Self.dictating(phase)
+        guard play != sonarPlaying else { return }
+        sonarPlaying = play
+        Cues.sonar(play, on: engine)
+    }
+
+    /// Words being taken down, or sent: the user's turn.
+    static func dictating(_ phase: String) -> Bool { phase == "hearing" || phase == "sending" }
+
     private func pendingTone(_ line: String) {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
@@ -387,19 +405,20 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         sonarStart = nil
         record.write("pending-tone", ["on": on])
         guard on else {
-            Cues.sonar(false, on: engine)
+            sonarWanted = false
+            applySonar()
             return
         }
         // After a moment, as Spaceterm's sonar waits before its first ping: a quick answer needs none,
         // and the cue for the words just taken down (which would stop it) has played by then. The
         // engine drops it if speech has started meanwhile.
         let start = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { if let self { Cues.sonar(true, on: self.engine) } }
+            MainActor.assumeIsolated { self?.sonarWanted = true; self?.applySonar() }
         }
         sonarStart = start
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: start)
         let backstop = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { if let self { Cues.sonar(false, on: self.engine) } }
+            MainActor.assumeIsolated { self?.sonarWanted = false; self?.applySonar() }
         }
         sonarBackstop = backstop
         DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: backstop)

@@ -1168,4 +1168,17 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(h.told, ["command:call", "command:hang-up", "command:lock", "lock:true", "command:unlock", "lock:false"],
                        "a command dropped while locked is not answered")
     }
+
+    func testEverythingHeardIsToldToTheSourceWithWhatBecameOfIt() {
+        let h = withOperator(justTurnedOn: false)
+        func heard() -> [String] {
+            h.events.compactMap { if case .heard(_, let outcome, let client) = $0.event, $0.client == nil { return "\(outcome):\(client ?? "-")" }; return nil }
+        }
+        h.say("Sure, I can look")                       // split attention, no name: ignored
+        h.say("Control, what is Kevin doing?")          // sent
+        h.say("Operator, lock.")                        // a command
+        h.say("Control, what is Kevin doing?")          // locked
+        h.say("Operator, unlock.")
+        XCTAssertEqual(heard(), ["ignored:-", "sent:spaceterm", "command:lock", "locked:-", "command:unlock"])
+    }
 }

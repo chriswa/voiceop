@@ -1275,6 +1275,8 @@ final class HandsFreeService: @unchecked Sendable {
             return ["type": "duck", "on": on]
         case .notTrigger(let heard, let throughEcho, let echo):
             return ["type": "not-trigger", "heard": heard, "throughEcho": throughEcho, "echo": echo]
+        case .heard(let text, let outcome, let client):
+            return ["type": "heard", "text": text, "outcome": outcome, "client": client.map { $0 as Any } ?? NSNull()]
         case .cutIn(let msAgo):
             return ["type": "cut-in", "msAgo": msAgo, "at": Date().timeIntervalSince1970 * 1000 - Double(msAgo)]
         case .transcript(let text, let trigger, let body, let interrupted, let reason, let command, let timing):

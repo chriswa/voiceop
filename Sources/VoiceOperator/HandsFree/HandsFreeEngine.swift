@@ -100,6 +100,10 @@ final class HandsFreeEngine: @unchecked Sendable {
         /// `echo`: it matched what that voice just said. Sent whether or not the
         /// speech is ignored.
         case notTrigger(heard: String, throughEcho: Bool, echo: Bool)
+        /// Everything heard on this source and what became of it, ignored or not, for a raw history
+        /// (the phone app's, 2026-12-07): `outcome` is `sent` (to `client`), `command` (`client` the
+        /// command's name), `ignored`, `echo`, or `locked` (dropped while locked).
+        case heard(text: String, outcome: String, client: String?)
         /// The user cut the owner's voice off: they began talking `msAgo`
         /// milliseconds ago, which is as far as they heard it.
         case cutIn(msAgo: Int)
@@ -688,6 +692,9 @@ final class HandsFreeEngine: @unchecked Sendable {
         if !match, !window, !lockedOut, phase == .listening, live {
             emit(nil, .notTrigger(heard: heard, throughEcho: throughEcho, echo: echoRejected))
         }
+        if !match, !heard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            emit(nil, .heard(text: heard, outcome: lockedOut ? "locked" : echoRejected ? "echo" : "ignored", client: nil))
+        }
         // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
         if !match, !window, !lockedOut, phase == .listening, live, !throughEcho { notAddressed() }
         guard match, let client, phase == .listening, live else {
@@ -805,10 +812,12 @@ final class HandsFreeEngine: @unchecked Sendable {
         deps.log("\(text.count) chars to \(utterance.client) (ended on \(reason)"
                  + (utterance.interrupted ? ", having cut it off" : "") + (command.map { ", \($0.name)" } ?? "") + ")")
         if let command {
+            emit(nil, .heard(text: text, outcome: locked && command != .unlock ? "locked" : "command", client: command.name))
             operatorCommand(command, utterance)
             return
         }
         if locked {
+            emit(nil, .heard(text: text, outcome: "locked", client: utterance.client))
             deps.log("\(text.count) chars dropped: locked")
             deps.record("dropped-locked", ["client": utterance.client, "chars": text.count])
             deps.record("transcribed", ["client": utterance.client, "addressed": addressed, "locked": true])
@@ -826,6 +835,7 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         emit(utterance.client, .transcript(text: text, trigger: trigger, body: body, interrupted: utterance.interrupted,
                                            reason: reason, command: nil, timing: timing))
+        if !text.isEmpty { emit(nil, .heard(text: text, outcome: "sent", client: utterance.client)) }
         deps.record("transcribed", ["client": utterance.client, "addressed": addressed, "command": NSNull()])
         cueMode()
     }

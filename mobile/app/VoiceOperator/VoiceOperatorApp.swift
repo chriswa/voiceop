@@ -42,6 +42,7 @@ struct HomeView: View {
                         if let text = model.lastDictation { dictationSection(text) }
                         agentsSection
                         phraseGroup("Operator", group: "operator")
+                        if !model.heardHistory.isEmpty { historySection }
                     }
                     .listStyle(.insetGrouped)
                     BottomBar(model: model, settings: $settings, bottomPadding: max(6, inset * 0.45))
@@ -92,11 +93,43 @@ struct HomeView: View {
                     Text(agent.name).font(.headline)
                     Spacer()
                     if model.focus == agent.client && !model.locked && model.handsFreeOn {
-                        Image(systemName: "ear.fill").foregroundStyle(Palette.magenta)
-                            .accessibilityLabel("Has your attention")
+                        // The agent called: on the line, with the button's handset.
+                        Label("On the line", systemImage: "phone.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Capsule().fill(Palette.indigoTop))
                     }
                 }
             }
+        }
+    }
+
+    /// Everything hands-free heard here, newest first, the last ten: what went where, and what was
+    /// ignored — background noise, words while locked — as it was heard.
+    private var historySection: some View {
+        Section("Heard") {
+            ForEach(model.heardHistory) { entry in
+                HStack(alignment: .firstTextBaseline) {
+                    Text(entry.text).font(.callout).lineLimit(2)
+                        .foregroundStyle(entry.outcome == "sent" || entry.outcome == "command" ? .primary : .secondary)
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(outcome(entry)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text(entry.at, format: .dateTime.hour().minute()).font(.caption2).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func outcome(_ entry: AppModel.Heard) -> String {
+        switch entry.outcome {
+        case "sent": "→ \(model.name(of: entry.client) ?? "?")"
+        case "command": "Operator: \(entry.client ?? "?")"
+        case "locked": "locked"
+        case "echo": "echo"
+        default: "ignored"
         }
     }
 
@@ -237,7 +270,7 @@ struct StatusColumn: View {
 // MARK: - The button
 
 /// The big button: tap to turn hands-free on or off. Its icon is the mode — the one thing to see at a
-/// glance: no Mac (dark, disabled), off (the bullhorn, as in the menu bar), split attention (a walkie-talkie: say a name, then
+/// glance: no Mac (dark, disabled), off (an X: not listening at all), split attention (a walkie-talkie: say a name, then
 /// talk), always listening (a handset: just talk), locked (a padlock). Its ring's colour is what hands-free is
 /// doing (`Activity`), and a badge says when it stands aside for our own voice. Nothing moves.
 struct HandsFreeButton: View {
@@ -320,7 +353,8 @@ struct HandsFreeButton: View {
     @ViewBuilder static func icon(_ mode: Mode, size: CGFloat) -> some View {
         switch mode {
         case .disconnected: Image(systemName: "network.slash").font(.system(size: size * 0.85, weight: .semibold))
-        case .off: Image(systemName: "megaphone.fill").font(.system(size: size * 0.9, weight: .semibold))
+        // Off: an X, not listening at all, unmistakably.
+        case .off: Image(systemName: "xmark").font(.system(size: size * 0.85, weight: .bold))
         case .split: WalkieTalkie().frame(width: size * 0.75, height: size * 1.25)
         case .always: Image(systemName: "phone.fill").font(.system(size: size, weight: .semibold))
         case .locked: Image(systemName: "lock.fill").font(.system(size: size * 0.95, weight: .semibold))

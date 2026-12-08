@@ -29,6 +29,17 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         let description: String?
     }
 
+    /// One thing hands-free heard on this phone and what became of it (Voice Operator's `heard`).
+    struct Heard: Identifiable, Codable, Equatable {
+        var id: Date { at }
+        let at: Date
+        let text: String
+        /// `sent`, `command`, `ignored`, `echo`, `locked`.
+        let outcome: String
+        /// The agent it went to (`sent`, `locked`), or the command's name (`command`).
+        let client: String?
+    }
+
     struct Phrase: Identifiable, Equatable {
         var id: String { say }
         let say: String
@@ -48,6 +59,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var phrases: [Phrase] = []
     @Published private(set) var userPlace = ""
     @Published private(set) var lastDictation: String? = LastDictation.text
+    /// The last ten things heard here, newest first, everything included: a raw history.
+    @Published private(set) var heardHistory: [Heard] = AppModel.loadHistory()
     /// Why hands-free is not listening just now, while on: `speech` (our voice playing where the
     /// microphone hears it), `sound`, `dictation`; nil while it listens.
     @Published private(set) var standingAside: String?
@@ -193,6 +206,13 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             askInfo()
         case "cue":
             if let name = message["name"] as? String { Cues.play(name, on: engine) }
+        case "heard":
+            if let text = message["text"] as? String {
+                let entry = Heard(at: Date(), text: text, outcome: message["outcome"] as? String ?? "?",
+                                  client: message["client"] as? String)
+                heardHistory = Array(([entry] + heardHistory).prefix(10))
+                if let data = try? JSONEncoder().encode(heardHistory) { UserDefaults.standard.set(data, forKey: "heardHistory") }
+            }
         case "dictation-kept":
             if let text = message["text"] as? String { keep(text) }
         case "session-ended":
@@ -205,6 +225,11 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         default:
             break
         }
+    }
+
+    private static func loadHistory() -> [Heard] {
+        guard let data = UserDefaults.standard.data(forKey: "heardHistory") else { return [] }
+        return (try? JSONDecoder().decode([Heard].self, from: data)) ?? []
     }
 
     // MARK: - Updates

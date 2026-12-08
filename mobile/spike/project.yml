@@ -1,0 +1,30 @@
+# The two-app audio spike (2026-12-07): does a Voice Operator phone app keep
+# its audio — the silent engine that keeps it awake, and the microphone
+# hands-free streams — while Spaceterm's app records in front of it, and
+# through a phone call? `xcodegen generate` makes the project; install.sh
+# builds and installs it. Not the Voice Operator phone app: a probe for it.
+name: VoiceOperatorSpike
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  VoiceOperatorKit:
+    path: ../../sdk/VoiceOperatorKit
+targets:
+  VoiceOperatorSpike:
+    type: application
+    platform: iOS
+    sources: [Spike]
+    configFiles:
+      Debug: Local.xcconfig
+      Release: Local.xcconfig
+    dependencies:
+      - package: VoiceOperatorKit
+        product: VoiceOperatorAudio
+    settings:
+      base:
+        INFOPLIST_FILE: Spike/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: NO

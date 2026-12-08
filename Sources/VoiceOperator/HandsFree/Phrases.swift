@@ -207,13 +207,10 @@ enum HandsFreePhrases {
     /// phrases that move attention or quiet an agent — and `operator`. Phrases only, to be read at a
     /// glance. Kept beside the phrases it lists.
     static let spokenGuide: [[String: String]] = [
-        ["group": "control", "say": "Always listening"],
-        ["group": "control", "say": "Sidebar"],
+        // Synonyms share a row.
+        ["group": "control", "say": "Always listening  ·  Sidebar"],
         ["group": "control", "say": "Stop listening"],
-        ["group": "control", "say": "Stop talking"],
-        ["group": "control", "say": "End conversation"],
-        ["group": "control", "say": "Shutdown"],
-        ["group": "control", "say": "Let me turn this off"],
+        ["group": "control", "say": "Stop talking  ·  End conversation  ·  Shutdown  ·  Let me turn this off"],
         ["group": "operator", "say": "Operator, lock"],
         ["group": "operator", "say": "Operator, unlock"],
         ["group": "operator", "say": "Operator, dictate …"],

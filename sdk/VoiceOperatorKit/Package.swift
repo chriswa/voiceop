@@ -22,14 +22,17 @@ let package = Package(
         .target(name: "VoiceOperatorSpeech"),
         // The iPhone's audio engine (iOS only; empty elsewhere), moved from
         // Spaceterm's NativeMicrophone.swift. Swift 5 mode, as it was written.
+        // Objective-C exceptions as errors (`VOCatchException`): AVFAudio raises some failures, which Swift cannot catch.
+        .target(name: "VoiceOperatorObjC"),
         .target(
             name: "VoiceOperatorAudio",
-            dependencies: ["VoiceOperatorHandsFree", "VoiceOperatorSpeech"],
+            dependencies: ["VoiceOperatorHandsFree", "VoiceOperatorSpeech", "VoiceOperatorObjC"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(name: "VoiceOperatorHandsFreeTests", dependencies: ["VoiceOperatorHandsFree"]),
         .testTarget(name: "VoiceOperatorSpeechTests", dependencies: ["VoiceOperatorSpeech"]),
         // The engine's decisions that need no audio hardware (`EngineStartGate`); the engine itself is iOS only.
+        .testTarget(name: "VoiceOperatorObjCTests", dependencies: ["VoiceOperatorObjC"]),
         .testTarget(name: "VoiceOperatorAudioTests", dependencies: ["VoiceOperatorAudio"], swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

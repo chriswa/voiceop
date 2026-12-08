@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import CallKit
 import UIKit
+import VoiceOperatorObjC
 
 /// What the engine talks to in place of the page it was written for: what it
 /// sent the page goes here, and the host carries it on (Spaceterm's
@@ -691,7 +692,7 @@ public final class VoiceAudioEngine {
             throw Failure("the input has no format (\(Int(format.sampleRate)) Hz, \(format.channelCount) channels)")
         }
         capture.reset(converter: AVAudioConverter(from: format, to: Converter.outFormat))
-        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in capture.handle(buffer) }
+        try installTap(on: input, format: format, capture: capture)
         engine.prepare()
         try engine.start()
         return Started(player: player, voiceProcessing: voiceProcessing, voiceProcessingError: voiceProcessingError, sampleRate: format.sampleRate, ms: ms(), highQuality: highQuality, rateTries: rateTries)
@@ -824,7 +825,7 @@ public final class VoiceAudioEngine {
                     guard EngineStartGate.tappable(sampleRate: format.sampleRate, channels: format.channelCount) else { throw NoInputFormat() }
                     sampleRate = format.sampleRate
                     capture.reset(converter: AVAudioConverter(from: format, to: Converter.outFormat))
-                    input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in capture.handle(buffer) }
+                    try Self.installTap(on: input, format: format, capture: capture)
                 }
                 try AVAudioSession.sharedInstance().setActive(true)
                 engine.prepare()
@@ -838,6 +839,24 @@ public final class VoiceAudioEngine {
     }
 
     private struct NoInputFormat: Error {}
+
+    /**
+     * The microphone's tap, with an Objective-C exception from it made an
+     * error. AVFAudio raises rather than failing when the format does not
+     * match the hardware's: on December 7 the AirPods coming out moved the
+     * input to the iPhone's microphone under a running engine, the restart in
+     * place tapped it at the format it had a moment before, and the app
+     * aborted — as it had on each of that evening's phone calls. As an error
+     * it takes the failure path instead: a new engine, which reads the format
+     * afresh.
+     */
+    nonisolated private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, capture: Converter) throws {
+        var raised: NSError?
+        let ok = VOCatchException({
+            input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in capture.handle(buffer) }
+        }, &raised)
+        if !ok { throw Failure("the microphone's tap was refused (\(raised?.localizedDescription ?? "an exception"))") }
+    }
 
     private func restartedInPlace(result: Result<Double, Error>, why: String) {
         transitioning = false

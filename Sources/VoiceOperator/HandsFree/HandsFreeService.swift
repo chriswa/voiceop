@@ -238,6 +238,16 @@ final class HandsFreeService: @unchecked Sendable {
         }
     }
 
+    /// A cue for every phone app streaming hands-free (Voice Operator's own, client `operator`), by
+    /// the name its `Cues` knows it: "restarting", as the Mac plays it.
+    func cueOnPhones(_ name: String) {
+        queue.async { [self] in
+            for session in streams.values where session.client == OperatorAgent.name {
+                session.connection?.send(["type": "cue", "name": name])
+            }
+        }
+    }
+
     /// Voice Operator is quitting — usually to restart: `restarting` tells
     /// clients it is not their doing, so they may wait for it to come back.
     func stop() {

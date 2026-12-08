@@ -62,7 +62,12 @@ final class RestartCoordinator {
     ///   - perform: actually restart (see `Relauncher`).
     ///   - schedule: run a closure after a delay; injectable so tests run synchronously.
     init(isBusy: @escaping () -> Bool,
-         playCue: @escaping () -> TimeInterval = { SoundEffect.restarting.play(); return SoundEffect.restarting.duration },
+         playCue: @escaping () -> TimeInterval = {
+             SoundEffect.restarting.play()
+             // And on the phone app, where the user hears hands-free.
+             HandsFreeService.shared.cueOnPhones("restarting")
+             return SoundEffect.restarting.duration
+         },
          perform: @escaping () -> Void = { Relauncher.restartAfterTermination() },
          schedule: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, work in
              DispatchQueue.main.asyncAfter(deadline: .now() + delay) { work() }

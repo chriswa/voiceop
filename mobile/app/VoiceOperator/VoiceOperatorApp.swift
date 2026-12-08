@@ -27,6 +27,8 @@ enum Palette {
 struct HomeView: View {
     @ObservedObject var model: AppModel
     @State private var settings = false
+    /// A history entry tapped open, in full.
+    @State private var opened: AppModel.Heard?
 
     var body: some View {
         if model.mac == nil {
@@ -109,17 +111,34 @@ struct HomeView: View {
     /// ignored — background noise, words while locked — as it was heard.
     private var historySection: some View {
         Section("Heard") {
+            // One line each, its beginning; a tap opens the whole of it.
             ForEach(model.heardHistory) { entry in
-                HStack(alignment: .firstTextBaseline) {
-                    Text(entry.text).font(.callout).lineLimit(2)
-                        .foregroundStyle(entry.outcome == "sent" || entry.outcome == "command" ? .primary : .secondary)
-                    Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(outcome(entry)).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Button { opened = entry } label: {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(entry.text).font(.callout).lineLimit(1).truncationMode(.tail)
+                            .foregroundStyle(entry.outcome == "sent" || entry.outcome == "command" ? .primary : .secondary)
+                        Spacer(minLength: 8)
+                        Text(outcome(entry)).font(.caption.weight(.medium)).foregroundStyle(.secondary).lineLimit(1)
                         Text(entry.at, format: .dateTime.hour().minute()).font(.caption2).foregroundStyle(.tertiary)
                     }
                 }
+                .buttonStyle(.plain)
             }
+        }
+        .sheet(item: $opened) { entry in
+            NavigationStack {
+                List {
+                    Section { Text(entry.text).textSelection(.enabled) }
+                    Section {
+                        LabeledContent("What became of it", value: outcome(entry))
+                        LabeledContent("When", value: entry.at.formatted(date: .omitted, time: .standard))
+                    }
+                }
+                .navigationTitle("Heard")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { Button("Done") { opened = nil } }
+            }
+            .presentationDetents([.medium, .large])
         }
     }
 

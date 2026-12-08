@@ -47,11 +47,13 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             HandsFreeService.shared.host.fnDictating = true
             SubscriberSocket.dictation(active: true)
             Task { await SpeechJobManager.shared.beginDictation() }
+            DeviceSpeech.shared.hold("fn", true)
         }
         arbiter.onDictationEnded = { [weak self] in
             HandsFreeService.shared.host.fnDictating = false
             SubscriberSocket.dictation(active: false)
             Task { await SpeechJobManager.shared.endDictation() }
+            DeviceSpeech.shared.hold("fn", false)
             // A restart asked for mid-dictation has been waiting for exactly this.
             self?.restart.attempt()
         }
@@ -313,11 +315,14 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
         let arbiter = self.arbiter
         handsFree.setMicrophoneListener = { handler in arbiter.setHandsFreeListener(handler) }
         let menuBar = self.menuBar
-        handsFree.onMacLook = { look, order in
+        handsFree.onMacLook = { look, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { menuBar.update(handsFree: look) } }
-            // While hands-free takes the user's words down, speech waits for them, as for a Fn dictation.
-            let hearing = look == .hearing || look == .sending
-            Task { await SpeechJobManager.shared.setHandsFreeHearing(hearing, order: order) }
+        }
+        // While hands-free takes the user's words down — at the Mac or on a phone — speech waits for
+        // them, here and on the phone alike, as for a Fn dictation.
+        handsFree.onDictating = { dictating, order in
+            DeviceSpeech.shared.hold("hands-free", dictating, order: order)
+            Task { await SpeechJobManager.shared.setHandsFreeHearing(dictating, order: order) }
         }
         do { try handsFree.start() } catch { Log.log("hands-free: could not start: \(error)") }
     }

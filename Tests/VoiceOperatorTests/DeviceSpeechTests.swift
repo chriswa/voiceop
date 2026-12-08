@@ -89,6 +89,46 @@ final class DeviceSpeechTests: XCTestCase {
         XCTAssertEqual(h.sent.first?["sampleRate"] as? Int, 24_000)
     }
 
+    func testNothingIsSentWhileTheUserDictatesAndAllOfItAfter() async {
+        let h = Harness()
+        h.speech.hold("hands-free", true, order: 1)
+        _ = await h.speak()
+        await h.settle()
+        XCTAssertEqual(h.sentences(), [])
+        let held = await h.status("ds_1")
+        XCTAssertEqual(held?.state, .inProgress)
+        XCTAssertEqual(held?.playbackState, .queued)
+        h.speech.hold("hands-free", false, order: 2)
+        await h.settle()
+        XCTAssertEqual(h.sentences(), ["ds_1:0", "ds_1:1", "ds_1:2"])
+    }
+
+    func testAHoldMidJobKeepsBackTheRestUntilEveryReasonIsGone() async {
+        let h = Harness(makingMs: 20)
+        _ = await h.speak()
+        for _ in 0..<100 where h.sentences().isEmpty { try? await Task.sleep(for: .milliseconds(2)) }
+        h.speech.hold("fn", true)
+        h.speech.hold("hands-free", true, order: 1)
+        await h.settle()
+        let sentWhileHeld = h.sentences().count
+        XCTAssertLessThan(sentWhileHeld, 3)
+        h.speech.hold("fn", false)
+        await h.settle()
+        XCTAssertEqual(h.sentences().count, sentWhileHeld, "still held for hands-free")
+        h.speech.hold("hands-free", false, order: 2)
+        await h.settle()
+        XCTAssertEqual(h.sentences(), ["ds_1:0", "ds_1:1", "ds_1:2"])
+    }
+
+    func testALateOlderHoldChangeIsIgnored() async {
+        let h = Harness()
+        h.speech.hold("hands-free", false, order: 2)
+        h.speech.hold("hands-free", true, order: 1)
+        _ = await h.speak()
+        await h.settle()
+        XCTAssertEqual(h.sentences(), ["ds_1:0", "ds_1:1", "ds_1:2"])
+    }
+
     func testSynthesizesADecimalWhole() async {
         let h = Harness()
         _ = await h.speak("Sampling costs 0.18 ms. That is 2.5 times faster.")

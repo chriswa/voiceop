@@ -20,6 +20,13 @@ import Foundation
 /// stopped by a dictation here, not silenced by the menu's mute. Each device's
 /// jobs are made one after another, in the order they were asked for.
 ///
+/// While the user is dictating (hands-free taking their words down on any
+/// source, or a Fn dictation), no sentence is sent: speech waits for them to
+/// finish, as the Mac's own does (`hold`). Sentences already sent play on —
+/// the device has them — so a job begun before they spoke can finish its
+/// sentence; one asked for while they speak starts only after (2026-12-08:
+/// Control talked over a dictation on the phone).
+///
 /// All state is confined to `queue`. DESIGN.md, "Speech on a device", has the
 /// protocol.
 final class DeviceSpeech: @unchecked Sendable {
@@ -62,6 +69,11 @@ final class DeviceSpeech: @unchecked Sendable {
     /// Each device's synthesis, one job after another.
     private var lanes: [String: Task<Void, Never>] = [:]
     private var nextToken = 1
+    /// Why sentences are being kept back now (`hold`); none, and they go.
+    private var holds: Set<String> = []
+    private var holdOrders: [String: Int] = [:]
+    /// Lanes parked until the holds are gone.
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
     private let busyLock = NSLock()
     private var busyCount = 0
     /// Called (on any thread) when the last job in progress ends: a restart waits for none.
@@ -187,6 +199,39 @@ final class DeviceSpeech: @unchecked Sendable {
         }
     }
 
+    // MARK: - Holding speech while the user dictates
+
+    /// Keep sentences back for `reason` (`on`), or stop keeping them back for it. `order`, when
+    /// given, counts the changes for that reason as they were made: an older one arriving late is
+    /// ignored.
+    func hold(_ reason: String, _ on: Bool, order: Int? = nil) {
+        queue.async { [self] in
+            if let order {
+                guard order > holdOrders[reason, default: Int.min] else { return }
+                holdOrders[reason] = order
+            }
+            let was = !holds.isEmpty
+            if on { holds.insert(reason) } else { holds.remove(reason) }
+            guard was != !holds.isEmpty else { return }
+            let waiting = jobs.values.filter { $0.state == .inProgress }.count
+            deps.log("device speech: " + (holds.isEmpty ? "released" : "held while the user dictates (\(reason))")
+                     + (waiting > 0 ? ", \(waiting) job(s) in progress" : ""))
+            if holds.isEmpty {
+                let parked = releaseWaiters
+                releaseWaiters = []
+                for waiter in parked { waiter.resume() }
+            }
+        }
+    }
+
+    private func untilReleased() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async { [self] in
+                if holds.isEmpty { continuation.resume() } else { releaseWaiters.append(continuation) }
+            }
+        }
+    }
+
     // MARK: - Jobs
 
     func speak(parts: [SpeechJobManager.Part], client: String, device: String) async -> Speak {
@@ -251,7 +296,16 @@ final class DeviceSpeech: @unchecked Sendable {
             }) else { return }
             let began = deps.now()
             let clip = await deps.synthesize(text, voice)
-            guard await onQueue({ [self] in deliver(id, index, clip, synthMs: deps.now() - began) }) else { return }
+            let synthMs = deps.now() - began
+            // Made while the user dictates, it waits; checked again on the queue, where a hold is set.
+            while true {
+                await untilReleased()
+                guard let delivered = await onQueue({ [self] () -> Bool? in
+                    holds.isEmpty ? deliver(id, index, clip, synthMs: synthMs) : nil
+                }) else { continue }
+                guard delivered else { return }
+                break
+            }
         }
     }
 

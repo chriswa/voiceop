@@ -160,9 +160,22 @@ struct HomeView: View {
     private func phraseGroup(_ title: String, group: String) -> some View {
         Section(title) {
             ForEach(model.phrases.filter { $0.group == group }) { phrase in
-                Text(phrase.say).font(.callout.weight(.medium))
+                Text(Self.synonymsDimmed(phrase.say)).font(.callout.weight(.medium))
             }
         }
+    }
+
+    /// "Operator, hang up  ·  disconnect  ·  end call": the first way to say it at full strength,
+    /// to catch the eye, and the other ways, dots and all, at half.
+    static func synonymsDimmed(_ say: String) -> AttributedString {
+        let separator = "  ·  "
+        guard let first = say.range(of: separator) else { return AttributedString(say) }
+        var primary = AttributedString(String(say[..<first.lowerBound]))
+        primary.foregroundColor = .primary
+        var rest = AttributedString(String(say[first.lowerBound...]))
+        rest.foregroundColor = Color.primary.opacity(0.5)
+        primary.append(rest)
+        return primary
     }
 }
 

@@ -64,6 +64,10 @@ final class HandsFreeService: @unchecked Sendable {
     var isBusy: Bool { busyLock.withLock { busyCount > 0 } }
     /// Called (on any thread) when the last busy session goes idle.
     var onIdle: (@Sendable () -> Void)?
+    /// Whether hands-free is taking the user's words down on any source (`hearing` or `sending`),
+    /// each change numbered in the order it was made: speech waits for them.
+    var onDictating: (@Sendable (_ dictating: Bool, _ order: Int) -> Void)?
+    private var dictatingOrder = 0
     /// Hands-free on the Mac's microphone as the menu-bar icon shows it, on each change; nil when off.
     /// `order` goes up by one each time, for a receiver that hops threads and may see them out of order.
     var onMacLook: (@Sendable (HandsFreeLook?, _ order: Int) -> Void)?
@@ -1245,14 +1249,19 @@ final class HandsFreeService: @unchecked Sendable {
     }
 
     private func setBusy(_ key: String, _ busy: Bool) {
-        let idle: Bool = busyLock.withLock {
+        let change: (idle: Bool, dictating: (Bool, Int)?) = busyLock.withLock {
             let had = busySessions.contains(key)
-            guard had != busy else { return false }
+            guard had != busy else { return (false, nil) }
+            let before = busyCount > 0
             if busy { busySessions.insert(key) } else { busySessions.remove(key) }
             busyCount = busySessions.count
-            return !busy && busyCount == 0
+            let now = busyCount > 0
+            guard now != before else { return (false, nil) }
+            dictatingOrder += 1
+            return (!now, (now, dictatingOrder))
         }
-        if idle { onIdle?() }
+        if let (dictating, order) = change.dictating { onDictating?(dictating, order) }
+        if change.idle { onIdle?() }
     }
 
     private final class WorkItemTimer: HandsFreeEngine.Timer {

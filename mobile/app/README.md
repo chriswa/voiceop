@@ -15,8 +15,6 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
 3. The Tailscale app must be on, on both. Voice Operator listens on the Mac's
    Tailscale address only (port 7395); the macOS firewall has to allow it
    incoming connections.
-4. For the Action button: a shortcut of the app's **Get Last Dictation**, then
-   Shortcuts' **Copy to Clipboard**, chosen in Settings → Action Button.
 
 ## How it works
 
@@ -34,7 +32,9 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
   "Start Voice Operator"), or from `voiceoperator://hands-free` (Spaceterm's
   button, later). iOS opens no microphone from the background, so each brings
   the app to the front. Opening the app by hand never starts it, and Siri
-  changes nothing while it is already on or a phone call is under way.
+  changes nothing while it is already on or a phone call is under way. Siri's
+  phrases are an App Shortcut, the only way an app gets one; the old Get Last
+  Dictation shortcut is gone (the copy button does it).
 - **The record** is `Documents/events.jsonl` (Files → On My iPhone → Voice
   Operator), timestamped like Voice Operator's hands-free decision log.
 

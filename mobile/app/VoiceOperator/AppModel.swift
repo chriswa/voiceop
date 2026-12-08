@@ -15,7 +15,7 @@ import VoiceOperatorHandsFree
  *   (`SpeakerSession` holds the engine up) — and answers `info`, for the
  *   screen's agents and phrases.
  *
- * Main actor only; `shared` because App Intents and the URL handler reach it.
+ * Main actor only; `shared` because the Siri intent and the URL handler reach it.
  */
 @MainActor
 final class AppModel: ObservableObject, VoiceAudioEngineHost {
@@ -341,8 +341,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
     // MARK: - "Operator, dictate …"
 
-    /// Kept for the Action button's shortcut (iOS lets no app set the clipboard from the
-    /// background), and copied at once when the app is in front.
+    /// Kept for the copy button (iOS lets no app set the clipboard from the background), and
+    /// copied at once when the app is in front.
     private func keep(_ text: String) {
         LastDictation.text = text
         lastDictation = text
@@ -351,7 +351,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         record.write("dictation-kept", ["chars": text.count])
     }
 
-    /// Gone from the screen, and from the Action button's shortcut, until the next one.
+    /// Gone from the screen until the next one.
     func clearLastDictation() {
         LastDictation.text = nil
         lastDictation = nil
@@ -464,7 +464,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     var pageMicrophoneCaptureIdle: Bool { true }
 }
 
-/// The last "Operator, dictate …", for the Action button's shortcut (`GetLastDictationIntent`).
+/// The last "Operator, dictate …", kept across launches for the copy button.
 enum LastDictation {
     private static let key = "lastDictation"
     static var text: String? {

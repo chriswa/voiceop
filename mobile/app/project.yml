@@ -1,5 +1,5 @@
 # Voice Operator's phone app (2026-12-07): hands-free, speech for the user,
-# and "Operator, dictate" for the Action button, straight to Voice Operator on
+# and "Operator, dictate", straight to Voice Operator on
 # the Mac over Tailscale. `xcodegen generate` makes the project; install.sh
 # builds and installs it.
 name: VoiceOperatorMobile

@@ -328,7 +328,7 @@ final class HandsFreeService: @unchecked Sendable {
         phoneListenerHost = host
     }
 
-    /// "Operator, dictate …": on the phone, its app keeps the words for the Action button (iOS lets
+    /// "Operator, dictate …": on the phone, its app keeps the words for its copy button (iOS lets
     /// no app set the clipboard from the background); at the Mac, the clipboard. On `queue`.
     private func keepDictation(_ text: String) {
         if case .phone(let device) = UserWhereabouts.shared.place,

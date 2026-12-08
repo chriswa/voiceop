@@ -79,10 +79,22 @@ final class HandsFreePhrasesTests: XCTestCase {
         XCTAssertEqual(command("Operator, call Control."), .call("spaceterm"))
         XCTAssertEqual(command("Operator call Patrol"), .call("spaceterm"))
         XCTAssertEqual(command("Okay Operator, call Earwig."), .call("earwig"))
-        for text in ["Operator, call.", "Operator, call Kevin.", "Operator, call Control please.",
+        XCTAssertEqual(command("Operator, okay, call Earwig."), .call("earwig"))
+        XCTAssertEqual(command("Operator, call Control please."), .call("spaceterm"))
+        XCTAssertEqual(command("Operator, call Control, um, thank you."), .call("spaceterm"))
+        for text in ["Operator, call.", "Operator, call Kevin.",
                      "Operator, call Operator.", "Control, call Earwig.", "Call Control."] {
             XCTAssertNil(command(text), text)
         }
+    }
+
+    func testWhatIsSaidAfterTheCallIsForTheAgentCalled() {
+        // December 8: a minute's message after "Operator call control." went to Operator, and was lost.
+        XCTAssertEqual(command("Operator call control. Okay, no, we're still getting shortcuts."),
+                       .call("spaceterm", message: "Okay, no, we're still getting shortcuts."))
+        XCTAssertEqual(command("Operator, call Earwig, what's the weather"), .call("earwig", message: "What's the weather"))
+        XCTAssertEqual(command("Okay Operator, okay, call Control — the build broke."), .call("spaceterm", message: "The build broke."))
+        XCTAssertNil(command("Operator, call Kevin, the build broke."))
     }
 
     func testOperatorHangsUp() {

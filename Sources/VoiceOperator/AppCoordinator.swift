@@ -14,6 +14,7 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             self.arbiter.isDictating || self.arbiter.isSpeaking
                 || RemoteTranscriptionManager.shared.activity.active > 0
                 || HandsFreeService.shared.isBusy || DeviceSpeech.shared.isSpeaking
+                || OperatorAgent.isThinking
         })
     /// The local Kokoro server's launchd agent. Like a restart, anything that
     /// stops the server waits until nothing is being dictated or spoken.
@@ -68,6 +69,10 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.restart.attempt() }
         }
         HandsFreeService.shared.onIdle = { [weak self] in
+            Task { @MainActor in self?.restart.attempt() }
+        }
+        // Operator working out an answer holds a restart, as a dictation does.
+        OperatorAgent.onIdle = { [weak self] in
             Task { @MainActor in self?.restart.attempt() }
         }
         // Speech playing on a phone holds a restart as speech here does.

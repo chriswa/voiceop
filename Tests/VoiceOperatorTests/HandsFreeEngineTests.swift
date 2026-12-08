@@ -1158,6 +1158,18 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(fresh.engine.focus, "spaceterm", "a fresh start is always listening")
     }
 
+    func testWhatIsSaidWithTheCallGoesToTheAgentCalled() {
+        let h = withOperator()
+        h.engine.setFocus(nil, why: "test")
+        h.say("Operator call control. Is the build done?")
+        XCTAssertEqual(h.engine.focus, "spaceterm")
+        let sent = h.transcripts.filter { $0.client == "spaceterm" }
+        XCTAssertEqual(sent.map(\.text), ["Is the build done?"])
+        XCTAssertEqual(sent.first?.body, "Is the build done?")
+        XCTAssertTrue(h.transcripts.allSatisfy { $0.client != OperatorAgent.name }, "Operator is not asked")
+        XCTAssertEqual(h.told, ["command:call"])
+    }
+
     func testOperatorsCommandIsToldBeforeTheLockSoItsAnswerComesFirst() {
         let h = withOperator()
         h.say("Operator, call Control.")

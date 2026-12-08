@@ -359,7 +359,7 @@ final class HandsFreeService: @unchecked Sendable {
     private func announce(_ command: HandsFreePhrases.OperatorCommand) {
         let operatorVoice = operatorAgent.voice
         switch command {
-        case .call(let client):
+        case .call(let client, _):
             let name = clients[client]?.words.first?.capitalized ?? client.capitalized
             let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
             Task { await UserSpeech.speakAndWait(parts: [.init(text: "\(name) here.", voice: voice)], client: client) }

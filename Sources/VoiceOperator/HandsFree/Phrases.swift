@@ -86,7 +86,14 @@ enum HandsFreePhrases {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let count = addressingWords(spokenWords(trimmed), words: words)
         guard count > 0 else { return trimmed }
-        // Past the addressing words as written, then any separators after them.
+        return after(count, wordsOf: trimmed)
+    }
+
+    /// `text` past its first `count` words (as `spokenWords` counts them) and the separators after
+    /// them, as written.
+    static func after(_ count: Int, wordsOf text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Past the words as written, then any separators after them.
         let scalars = Array(trimmed.unicodeScalars)
         let isWordScalar = { (s: Unicode.Scalar) in
             CharacterSet.letters.contains(s) || CharacterSet.decimalDigits.contains(s) || s == "'" || s == "\u{2019}" || s == "-"
@@ -108,7 +115,10 @@ enum HandsFreePhrases {
     /// telephone operator (2026-12-07), so each works in every mode — "Operator"
     /// is a name, heard in split attention too — and nothing said to someone in
     /// the room sets one off. Only the whole utterance counts, a lead-in allowed
-    /// before the name or the phrase ("Okay Operator, hang up").
+    /// before the name or the phrase ("Okay Operator, hang up"). The one
+    /// exception is "call": "Operator, call Control, the build is broken" calls
+    /// Control and gives it the rest, said in one breath (2026-12-08: a minute's
+    /// message after "Operator, call Control" went to Operator and was lost).
     ///
     /// - `call(client)`: "Operator, call Control" — a line to that consumer:
     ///   always listening to it (the phone app's handset).
@@ -119,7 +129,8 @@ enum HandsFreePhrases {
     ///   and every consumer told to go quiet.
     /// - `unlock`: back to split attention.
     enum OperatorCommand: Equatable, Sendable {
-        case call(String)
+        /// The consumer called, and what was said to it after its name, if anything.
+        case call(String, message: String? = nil)
         case hangUp
         case lock
         case unlock
@@ -181,12 +192,30 @@ enum HandsFreePhrases {
         if lockPhrases.contains(said) { return .lock }
         if unlockPhrases.contains(said) { return .unlock }
         if hangUpPhrases.contains(said) { return .hangUp }
-        // "call Control", "call Control please" no: the name and nothing after it.
-        if said.count == 2, said[0] == "call",
-           let client = consumers.keys.sorted().first(where: { $0 != OperatorAgent.name && isWord(said[1], of: consumers[$0] ?? []) }) {
-            return .call(client)
+        return call(body(trimmed, words: operatorWords), consumers: consumers)
+    }
+
+    /// Courtesy after "call Control" that is no message for it.
+    static let callCourtesies: Set<String> = ["please", "thanks", "thank", "you"]
+
+    /// "call Control" (a lead-in allowed before it), and whatever follows the name: a message for it,
+    /// unless it is only filler or courtesy ("call Control please").
+    private static func call(_ body: String, consumers: [String: [String]]) -> OperatorCommand? {
+        var words = spokenWords(body)
+        var skipped = 0
+        if words.count > 2, phraseLeadIns.contains(words[0]), words[1] == "call" {
+            words.removeFirst()
+            skipped = 1
         }
-        return nil
+        guard words.count >= 2, words[0] == "call",
+              let client = consumers.keys.sorted().first(where: { $0 != OperatorAgent.name && isWord(words[1], of: consumers[$0] ?? []) })
+        else { return nil }
+        let rest = words.dropFirst(2)
+        let meant = withoutIgnored(Array(rest)).filter { !callCourtesies.contains($0) && !phraseLeadIns.contains($0) }
+        guard !meant.isEmpty else { return .call(client) }
+        var message = after(skipped + 2, wordsOf: body)
+        if let first = message.first, first.isLowercase { message = first.uppercased() + message.dropFirst() }
+        return .call(client, message: message)
     }
 
     /// What follows "dictate" in words said to Operator ("Operator, dictate see you at six" has the

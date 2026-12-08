@@ -32,6 +32,12 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     /// The voice `HandsFreeVoices` gave it.
     var voice = KokoroSynthesizer.defaultVoiceID
     private let job = OSAllocatedUnfairLock<String?>(initialState: nil)
+    /// Answers being worked out (Haiku asked, the reply not yet handed to speech): a restart waits
+    /// for them, or the question is lost with the process (2026-12-08).
+    private static let thinking = OSAllocatedUnfairLock(initialState: 0)
+    static var isThinking: Bool { thinking.withLock { $0 > 0 } }
+    /// Called (on any thread) when the last answer being worked out has been handed to speech.
+    nonisolated(unsafe) static var onIdle: (@Sendable () -> Void)?
 
     func isPlaying(tailMs: Double) -> Bool { false }
 
@@ -72,14 +78,20 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
             Task { [weak self] in self?.speak(DeviceBattery.report(phone: DeviceBattery.phoneNow, airPods: DeviceBattery.airPodsNow())) }
             return
         }
+        Self.thinking.withLock { $0 += 1 }
         Task { [weak self] in
+            defer {
+                let idle = Self.thinking.withLock { count -> Bool in count -= 1; return count == 0 }
+                if idle { Self.onIdle?() }
+            }
             // Thinking: the sonar on the phone app, as for Control, until the answer plays.
             UserSpeech.working()
             // The batteries, for a question that asks after them some other way ("is my phone charged?").
             let devices = DeviceBattery.report(phone: DeviceBattery.phoneNow, airPods: DeviceBattery.airPodsNow())
             let prompt = Self.prompt(question, agents: agents, devices: devices)
             let reply = await ClaudeSummarizer.askHaiku(prompt, tag: "voiceop-operator")
-            self?.speak(reply ?? "Sorry, I couldn't get an answer just now.")
+            // Awaited, so the speech job exists before a waiting restart sees nothing thinking.
+            await self?.say(reply ?? "Sorry, I couldn't get an answer just now.")
         }
     }
 
@@ -134,12 +146,13 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
     }
 
     private func speak(_ text: String) {
-        let voice = voice
-        Task { [weak self] in
-            // Wherever the user is: the phone app's speaker, or the Mac's (`UserSpeech`).
-            let outcome = await UserSpeech.speak(parts: [.init(text: text, voice: voice)], client: Self.name)
-            self?.job.withLock { $0 = UserSpeech.id(outcome) }
-        }
+        Task { [weak self] in await self?.say(text) }
+    }
+
+    /// Wherever the user is: the phone app's speaker, or the Mac's (`UserSpeech`).
+    private func say(_ text: String) async {
+        let outcome = await UserSpeech.speak(parts: [.init(text: text, voice: voice)], client: Self.name)
+        job.withLock { $0 = UserSpeech.id(outcome) }
     }
 
     private func stop(heardUntil: Date?) {

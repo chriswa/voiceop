@@ -851,7 +851,15 @@ final class HandsFreeEngine: @unchecked Sendable {
             // Before the change, so the host knows a lock is spoken for before it hears of the lock.
             deps.operatorCommanded(command)
             switch command {
-            case .call(let client): changeFocus(client, why: "\"Operator, call\"")
+            case .call(let client, let message):
+                changeFocus(client, why: "\"Operator, call\"")
+                // Said in the same breath: for the agent called, as if said to it.
+                if let message {
+                    emit(client, .transcript(text: message, trigger: nil, body: message, interrupted: false,
+                                             reason: "call", command: nil, timing: nil))
+                    emit(nil, .heard(text: message, outcome: "sent", client: client))
+                    deps.log("\(message.count) chars said with the call, to \(client)")
+                }
             case .hangUp: changeFocus(nil, why: "\"Operator, hang up\"")
             case .unlock: changeLock(false, why: "\"Operator, unlock\"")
             case .lock:

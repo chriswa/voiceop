@@ -27,8 +27,9 @@ Built on the SDK in `sdk/VoiceOperatorKit`, the same engine Spaceterm's app uses
 - **Where speech goes** is Voice Operator's (`UserWhereabouts`): the last place
   the user talked from. Hands-free on here, or words heard here, make it the
   phone; a Fn dictation or typing to Control at the Mac makes it the Mac.
-- **Staying awake** (on by default): the speaker keeps the engine up, so the app
-  runs in the background and speech reaches it with the phone locked.
+- **Staying awake** follows hands-free: while it is on, the speaker keeps the
+  engine up, so the app runs in the background and speech reaches it with the
+  phone locked. With hands-free off, speech for the user plays on the Mac.
 - **Hands-free** starts from the switch, from Siri ("Start Voice Operator"),
   or from `voiceoperator://hands-free` (Spaceterm's button, later). iOS opens no
   microphone from the background, so each brings the app to the front.

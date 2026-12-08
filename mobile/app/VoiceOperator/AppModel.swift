@@ -48,12 +48,6 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var phrases: [Phrase] = []
     @Published private(set) var userPlace = ""
     @Published private(set) var lastDictation: String? = LastDictation.text
-    @Published var stayAwake: Bool {
-        didSet {
-            UserDefaults.standard.set(stayAwake, forKey: "stayAwake")
-            stayAwake ? speaker.start() : speaker.stop()
-        }
-    }
 
     let engine = VoiceAudioEngine(badStateDefaultsKey: "voiceoperator.badState")
     private let handsFree: HandsFreeSession
@@ -66,7 +60,6 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private var infoTimer: Timer?
 
     private init() {
-        stayAwake = UserDefaults.standard.object(forKey: "stayAwake") as? Bool ?? true
         handsFree = HandsFreeSession(engine: engine)
         speaker = SpeakerSession(engine: engine, client: "voiceoperator", device: UIDevice.current.name)
         engine.host = self
@@ -99,10 +92,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             if line.contains("\"type\":\"info\"") { self?.info(line) } else { self?.speaker.receive(line: line) }
         }
 
-        if stayAwake { speaker.start() }
         mac = PairedMac.load()
         if let mac { connect(mac) }
-        record.write("launch", ["paired": mac != nil, "stayAwake": stayAwake, "device": deviceName])
+        record.write("launch", ["paired": mac != nil, "device": deviceName])
         observeApp()
     }
 
@@ -143,10 +135,14 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         guard on != handsFreeOn else { return }
         handsFreeOn = on
         record.write("hands-free", ["on": on, "why": why])
+        // Speech plays here only while hands-free is on (the Mac sends it back to itself when it goes
+        // off), so the speaker — which also keeps the app awake in the background — follows it.
         if on {
+            speaker.start()
             handsFree.start(client: "operator", device: deviceName)
         } else {
             handsFree.stop()
+            speaker.stop()
         }
     }
 
@@ -171,7 +167,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             phase = "off"
             // Off at the Mac's word — "Operator, turn off hands-free", idle, or Ctrl+Fn taking it to the
             // Mac's microphone (`replaced`): the switch follows.
-            if handsFreeOn { handsFreeOn = false; handsFree.stop() }
+            if handsFreeOn { handsFreeOn = false; handsFree.stop(); speaker.stop() }
         default:
             break
         }

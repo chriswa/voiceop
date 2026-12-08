@@ -44,9 +44,8 @@ struct HomeView: View {
             }
             .disabled(!model.streamConnected && !model.handsFreeOn)
             Text(attentionLine).font(.subheadline).foregroundStyle(attentionColor)
-            Toggle("Stay awake for speech", isOn: $model.stayAwake)
         } footer: {
-            Text("Hands-free streams to the Mac; words go to whichever agent you name. Staying awake keeps the app running in the background so agents can speak to you here.")
+            Text("Hands-free streams to the Mac; words go to whichever agent you name, and their replies play here.")
         }
     }
 

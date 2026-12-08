@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Speech for a device that plays it itself — a phone, through the iOS SDK
 /// (`VoiceOperatorSpeech`) or any client speaking the same protocol — rather
@@ -72,6 +73,8 @@ final class DeviceSpeech: @unchecked Sendable {
     /// Why sentences are being kept back now (`hold`); none, and they go.
     private var holds: Set<String> = []
     private var holdOrders: [String: Int] = [:]
+    /// Per device name, the job playing on it now and whose voice it is (`speakingClient`).
+    private let playing = OSAllocatedUnfairLock<[String: (id: String, speaker: String?)]>(initialState: [:])
     /// Lanes parked until the holds are gone.
     private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
     private let busyLock = NSLock()
@@ -103,6 +106,10 @@ final class DeviceSpeech: @unchecked Sendable {
         let key: String
         let token: Int
         let segments: [SpeechJobManager.Segment]
+        /// The consumer whose voice it is (Spaceterm, Earwig, Operator), when it was said: who a
+        /// cut-in over it is for.
+        var speaker: String?
+        var device = ""
         var state = State.inProgress
         var playback = SpeechJobManager.PlaybackState.queued
         /// What was heard: through the last sentence the device finished, and on a cut, into the
@@ -177,6 +184,7 @@ final class DeviceSpeech: @unchecked Sendable {
             switch event {
             case "started":
                 if let audio = job.audio[index] { job.started[index] = (at, audio) }
+                playing.withLock { $0[job.device] = (job.id, job.speaker) }
                 if job.playback != .speaking { change(job) { $0.playback = .speaking } }
             case "finished":
                 job.finished[index] = at
@@ -234,12 +242,32 @@ final class DeviceSpeech: @unchecked Sendable {
 
     // MARK: - Jobs
 
-    func speak(parts: [SpeechJobManager.Part], client: String, device: String) async -> Speak {
+    /// Whose voice is playing on `device` now, if it is speech of ours: so hands-free's cut-in over it
+    /// reaches that consumer. Any thread.
+    func speakingClient(device: String) -> String? {
+        playing.withLock { $0[device]?.speaker }
+    }
+
+    /// The user began talking over whatever plays on `device`, `heardUntil` (epoch ms): it stops,
+    /// heard up to then. Hands-free does this itself for the phone app's stream, so the voice stops
+    /// whether or not its consumer acts on the cut-in.
+    func cutIn(device: String, heardUntil: Double) {
+        queue.async { [self] in
+            guard let id = playing.withLock({ $0[device]?.id }), let job = jobs[id], job.state == .inProgress else { return }
+            let at = min(heardUntil, deps.now())
+            job.offset = heardAt(job, at)
+            end(job, .cancelledByClient, why: "cut in on \(device)")
+        }
+    }
+
+    func speak(parts: [SpeechJobManager.Part], client: String, device: String, speaker: String? = nil) async -> Speak {
         let segments = SpeechJobManager.segments(parts)
         return await onQueue { [self] in
             let key = Self.key(client: client, device: device)
             guard let target = devices[key], !segments.isEmpty else { return .unknownDevice }
             let job = Job(id: deps.newID(), key: key, token: target.token, segments: segments)
+            job.speaker = speaker
+            job.device = device
             jobs[job.id] = job
             setBusy(+1)
             deps.log("device speech \(job.id): \(segments.count) sentence(s) for \(client)'s \(device)")
@@ -371,6 +399,7 @@ final class DeviceSpeech: @unchecked Sendable {
 
     private func end(_ job: Job, _ state: State, why: String? = nil) {
         change(job) { $0.state = state }
+        playing.withLock { if $0[job.device]?.id == job.id { $0[job.device] = nil } }
         setBusy(-1)
         ended.append(job.id)
         while ended.count > Self.keepFinished { jobs[ended.removeFirst()] = nil }

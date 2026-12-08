@@ -129,6 +129,25 @@ final class DeviceSpeechTests: XCTestCase {
         XCTAssertEqual(h.sentences(), ["ds_1:0", "ds_1:1", "ds_1:2"])
     }
 
+    func testWhoseVoiceIsPlayingAndACutInStopsIt() async {
+        let h = Harness()
+        guard case .accepted = await h.speech.speak(parts: [.init(text: Self.text, voice: "af_heart")],
+                                                    client: "spaceterm", device: "phone", speaker: "control-owner") else {
+            return XCTFail("not accepted")
+        }
+        await h.settle()
+        XCTAssertNil(h.speech.speakingClient(device: "phone"), "not playing until the device says so")
+        h.progress("ds_1", 0, "started")
+        await h.settle()
+        XCTAssertEqual(h.speech.speakingClient(device: "phone"), "control-owner")
+        h.speech.cutIn(device: "phone", heardUntil: h.now)
+        await h.settle()
+        let status = await h.status("ds_1")
+        XCTAssertEqual(status?.state, .cancelledByClient)
+        XCTAssertNil(h.speech.speakingClient(device: "phone"))
+        XCTAssertEqual(h.sent.last?["type"] as? String, "ended", "the device is told to stop")
+    }
+
     func testSynthesizesADecimalWhole() async {
         let h = Harness()
         _ = await h.speak("Sampling costs 0.18 ms. That is 2.5 times faster.")

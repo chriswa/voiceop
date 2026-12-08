@@ -504,8 +504,10 @@ final class HandsFreeEngineTests: XCTestCase {
         XCTAssertEqual(echo?["cutIns"] as? Int, 1)
         XCTAssertGreaterThan(echo?["speechPercent"] as? Int ?? 0, 40)
         XCTAssertEqual(Double(echo?["firstSpeechMs"] as? Int ?? 0), 700, accuracy: 70)
+        // In a call it is cut off as they begin, before the check; what they said is recorded after.
         let interrupt = h.recorded("interrupt").first
-        XCTAssertEqual(interrupt?["heard"] as? String, "I hadn't finished.")
+        XCTAssertEqual(interrupt?["mode"] as? String, "call")
+        XCTAssertEqual(h.recorded("interrupt-checked").first?["heard"] as? String, "I hadn't finished.")
         XCTAssertEqual(Double(interrupt?["intoReplyMs"] as? Int ?? 0), 700, accuracy: 100)
         // A reply heard in silence: nothing got past.
         h.state.clientSpeaking = true
@@ -711,6 +713,47 @@ final class HandsFreeEngineTests: XCTestCase {
         h.engine.sourceStopped(final: true)
         h.settle()
         XCTAssertEqual(h.transcripts.dropFirst(before).map(\.text), ["Is the build"])
+    }
+
+    func testInACallSpeechCutsTheVoiceOffAtOnceBeforeAnyCheck() {
+        let h = harness { $0.slowChecks = true; $0.heard = { _ in "Wait, no." }; $0.transcript = "Wait, no." }
+        h.engine.setFocus("spaceterm", why: "test")
+        XCTAssertTrue(h.conversation)
+        h.state.clientSpeaking = true
+        h.hear(Sound.quiet(1000), Sound.speech(400))
+        XCTAssertEqual(h.cutIns.count, 1, "cut off within a word's worth of speech, the check not yet asked")
+        XCTAssertLessThanOrEqual(h.cutIns[0], 400)
+        h.state.clientSpeaking = false
+        h.hear(Sound.speech(1100))
+        h.answerChecks()
+        h.hear(Sound.quiet(3500))
+        XCTAssertEqual(h.cutIns.count, 1, "not cut again when the check comes back")
+        XCTAssertEqual(h.transcripts.last?.text, "Wait, no.")
+        XCTAssertEqual(h.transcripts.last?.interrupted, true)
+    }
+
+    func testInACallACutForNoWordsTellsTheVoiceToCarryOn() {
+        let h = harness { $0.heard = { _ in "" } }
+        h.engine.setFocus("spaceterm", why: "test")
+        XCTAssertTrue(h.conversation)
+        let before = h.transcripts.count
+        h.state.clientSpeaking = true
+        h.hear(Sound.quiet(1000), Sound.speech(400), Sound.quiet(1500))
+        XCTAssertEqual(h.cutIns.count, 1)
+        let told = h.transcripts.dropFirst(before)
+        XCTAssertEqual(told.map(\.text), [""])
+        XCTAssertEqual(told.map(\.interrupted), [true])
+    }
+
+    func testInSplitAttentionStraySpeechDoesNotCutTheVoiceOff() {
+        let h = harness { $0.slowChecks = true; $0.heard = { _ in "Excuse me, sorry." } }
+        XCTAssertFalse(h.conversation)
+        h.state.clientSpeaking = true
+        h.hear(Sound.quiet(1500), Sound.speech(1500))
+        XCTAssertEqual(h.cutIns, [], "nothing before the check")
+        h.answerChecks()
+        h.hear(Sound.quiet(1000))
+        XCTAssertEqual(h.cutIns, [], "no name: not for anyone")
     }
 
     func testWordsAlwaysListeningCutTheClientsVoiceOff() {

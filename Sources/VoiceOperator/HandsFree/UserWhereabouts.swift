@@ -111,7 +111,7 @@ enum UserSpeech {
             // the app to say ("Earwig speaking") while it plays.
             working()
             HandsFreeService.shared.toPhoneSpeakerLater(["type": "speaking", "client": client ?? NSNull()])
-            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device)
+            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device, speaker: client)
             if case .accepted = spoken { return .device(spoken) }
             // Gone between the check and the call: the Mac instead.
         }

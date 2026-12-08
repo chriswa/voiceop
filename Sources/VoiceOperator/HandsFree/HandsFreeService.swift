@@ -964,6 +964,10 @@ final class HandsFreeService: @unchecked Sendable {
                 UserWhereabouts.shared.here(.phone(device), why: "words on the phone")
             }
             // The owner's on its stream; another consumer's words on its control connection.
+            // Cut in over the phone's voice: stopped here at once, whoever it was for.
+            if deviceOwned, case .cutIn(let msAgo) = outgoing.event {
+                DeviceSpeech.shared.cutIn(device: device, heardUntil: Date().timeIntervalSince1970 * 1000 - Double(msAgo))
+            }
             if let target = outgoing.client, target != session.client || deviceOwned {
                 self.clients[target]?.connection.send(Self.wire(outgoing.event))
             } else {
@@ -1063,6 +1067,11 @@ final class HandsFreeService: @unchecked Sendable {
             }
         } else if session.playing, session.speech {
             state.clientSpeaking = true
+        }
+        // The phone app's voice is a consumer's (December 8: cut-ins went to the phone app, which
+        // ignores them, so Control talked on): whose, for the cut-in to reach it.
+        if session.client == OperatorAgent.name, state.clientSpeaking {
+            state.speakingClient = DeviceSpeech.shared.speakingClient(device: session.device)
         }
         return state
     }

@@ -269,6 +269,12 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// Listening through our own voice (`SourceState.throughEcho`), as of the last frame.
     private var throughEcho = false
     private var ducked = false
+    /// In a call, the client's voice was cut off as soon as the user spoke, before any check
+    /// (`trackPlayback`): whose voice, and when. The check that follows does not cut it again.
+    private var earlyCut: (speaker: String, at: Double)?
+    /// In a call, this much speech over the client's voice cuts it off: about a word's worth, so a
+    /// click or a breath does not.
+    static let earlyCutFrames = Int((250 / HandsFreeAudio.frameMs).rounded(.up))
     private var speechRun = 0
     private var quietRun = 0
     /// Speech without a consumer's word that may be a quiet phrase, watched until it ends.
@@ -610,7 +616,8 @@ final class HandsFreeEngine: @unchecked Sendable {
         (utterance ?? transcribing)?.heard(frame.pcm.count, at: deps.now())
         let state = sourceState()
         throughEcho = state.throughEcho
-        trackPlayback(frame, speaking: state.clientSpeaking, echoing: state.throughEcho)
+        trackPlayback(frame, speaking: state.clientSpeaking, echoing: state.throughEcho,
+                      speaker: state.speakingClient.flatMap { consumers[$0] != nil ? $0 : nil } ?? owner)
         if phase == .hearing, let utterance {
             utterance.dictation.append(frame.pcm)
             utterance.samples += frame.pcm.count
@@ -678,6 +685,9 @@ final class HandsFreeEngine: @unchecked Sendable {
             heard = ""
         }
         let verdict = HandsFreePhrases.judge(heard, consumers: consumers)
+        // A call's voice already cut off as they began: this check is for those words.
+        let early = earlyCut.flatMap { deps.now() - $0.at < 5_000 ? $0 : nil }
+        earlyCut = nil
         // Always listening, words for another consumer go to it; the rest to the focus.
         let client: String? = window ? (verdict.addressee ?? focus ?? owner) : verdict.addressee
         var match = window ? verdict.words : client != nil
@@ -712,6 +722,14 @@ final class HandsFreeEngine: @unchecked Sendable {
         }
         // Through our own voice, nothing that was not for a consumer counts: it was most likely that voice.
         if !match, !window, !lockedOut, phase == .listening, live, !throughEcho { notAddressed() }
+        if early != nil { deps.record("interrupt-checked", ["heard": heard, "match": match]) }
+        if let early, !match {
+            // Cut off for a cough, or nothing: its consumer is told no words came, and carries on.
+            deps.log("cut the client's voice off, then heard no words: it carries on")
+            deps.record("empty-interruption", ["early": true])
+            emit(early.speaker == owner ? nil : early.speaker,
+                 .transcript(text: "", trigger: nil, body: "", interrupted: true, reason: "lost"))
+        }
         guard match, let client, phase == .listening, live else {
             unduckIfDone()
             publishState()
@@ -720,10 +738,10 @@ final class HandsFreeEngine: @unchecked Sendable {
         // Said over a voice on this source — the owner's, or a consumer's Voice Operator speaks for: cut it off, dated to when they began.
         let state = sourceState()
         // Locked, nobody's voice is cut off: "Operator, unlock" is said over it.
-        let interrupting = !locked && (state.clientSpeaking || state.voiceOperatorSpeaking)
+        let interrupting = early != nil || (!locked && (state.clientSpeaking || state.voiceOperatorSpeaking))
         // Whose voice it is: a consumer Voice Operator is speaking for, else the owner's.
-        let speaker = state.speakingClient.flatMap { consumers[$0] != nil ? $0 : nil } ?? owner
-        if interrupting {
+        let speaker = early?.speaker ?? state.speakingClient.flatMap { consumers[$0] != nil ? $0 : nil } ?? owner
+        if interrupting, early == nil {
             // From the first syllable, in audio heard — so a check that took a while costs none of it.
             let msAgo = Int(listener.msSince(candidate.start).rounded())
             deps.log("\(window ? "words" : "the trigger word") over the client's voice: cutting it off as of \(msAgo)ms ago")
@@ -1027,7 +1045,7 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// check is pending. `echoing`: listening through our own voice
     /// (`SourceState.throughEcho`) — recorded as a reply's echo, and turned down
     /// only if it is the client's (`speaking`).
-    private func trackPlayback(_ frame: ScoredFrame, speaking: Bool, echoing: Bool = false) {
+    private func trackPlayback(_ frame: ScoredFrame, speaking: Bool, echoing: Bool = false, speaker: String? = nil) {
         guard speaking || echoing else {
             if let echo { recordEcho(echo) }
             echo = nil
@@ -1054,6 +1072,23 @@ final class HandsFreeEngine: @unchecked Sendable {
         // Through echo cancellation the volume is not turned down: what sounds like speech is mostly leak,
         // and a duck that comes and goes with it is the pumping. The check cuts the voice off if it was them.
         if !ducked, !echoing, speechRun >= SpeechGate.startFrames { setDuck(true) }
+        // In a call everything said is for the agent: its voice stops the moment the user is heard
+        // speaking, as the Fn key stops it on the Mac. Not through our own voice (that may be the
+        // voice itself, which the check tells apart), nor in split attention, where it waits for
+        // the check to hear a name: someone walking past must not cut it off.
+        if conversation, !echoing, phase == .listening, live, earlyCut == nil, speechRun >= Self.earlyCutFrames {
+            let speaker = speaker ?? owner
+            let msAgo = Int((Double(speechRun) * HandsFreeAudio.frameMs).rounded())
+            earlyCut = (speaker, deps.now())
+            echo?.cutIns += 1
+            deps.log("speech over the client's voice in a call: cutting it off at once, as of \(msAgo)ms ago")
+            var detail: [String: Any] = ["mode": "call", "cutInMsAgo": msAgo]
+            if let e = echo { detail["intoReplyMs"] = max(0, Int(Double(e.frames) * HandsFreeAudio.frameMs) - msAgo) }
+            if echoing { detail["throughEcho"] = true }
+            if speaker != owner { detail["speaker"] = speaker }
+            deps.record("interrupt", detail)
+            emit(speaker == owner ? nil : speaker, .cutIn(msAgo: msAgo))
+        }
         unduckIfDone()
         noteEcho(frame)
     }

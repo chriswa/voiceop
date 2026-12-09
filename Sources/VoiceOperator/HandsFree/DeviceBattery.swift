@@ -16,6 +16,9 @@ enum DeviceBattery {
         var left: Int?
         var right: Int?
         var `case`: Int?
+        /// Known to this Mac but with no levels: connected to another device — the phone, whose
+        /// AirPods battery no app can read (December 8: "I can't see the AirPods" while they played).
+        var elsewhere: Bool { left == nil && right == nil && `case` == nil }
     }
 
     private static let phone = OSAllocatedUnfairLock<Phone?>(initialState: nil)
@@ -35,6 +38,7 @@ enum DeviceBattery {
         func percent(_ value: Any?) -> Int? {
             (value as? String).flatMap { Int($0.trimmingCharacters(in: CharacterSet(charactersIn: "% "))) }
         }
+        var elsewhere: AirPods?
         for controller in controllers {
             for key in ["device_connected", "device_not_connected"] {
                 for entry in controller[key] as? [[String: Any]] ?? [] {
@@ -43,12 +47,13 @@ enum DeviceBattery {
                         let found = AirPods(left: percent(device["device_batteryLevelLeft"]),
                                             right: percent(device["device_batteryLevelRight"]),
                                             case: percent(device["device_batteryLevelCase"]))
-                        if found.left != nil || found.right != nil || found.case != nil { return found }
+                        if !found.elsewhere { return found }
+                        elsewhere = found
                     }
                 }
             }
         }
-        return nil
+        return elsewhere
     }
 
     static func airPodsNow() -> AirPods? {
@@ -73,7 +78,9 @@ enum DeviceBattery {
         } else {
             parts.append("I don't know the phone's battery.")
         }
-        if let airPods {
+        if let airPods, airPods.elsewhere {
+            parts.append("Your AirPods are on the phone, and the phone doesn't let apps read their battery.")
+        } else if let airPods {
             switch (airPods.left, airPods.right) {
             case let (left?, right?) where abs(left - right) <= 10:
                 parts.append("AirPods are \(min(left, right))%.")

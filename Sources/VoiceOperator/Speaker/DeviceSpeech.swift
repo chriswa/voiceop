@@ -110,6 +110,8 @@ final class DeviceSpeech: @unchecked Sendable {
         /// cut-in over it is for.
         var speaker: String?
         var device = ""
+        /// Hands-free's "Juniper out." itself: finishing it calls for no other.
+        var signOff = false
         var state = State.inProgress
         var playback = SpeechJobManager.PlaybackState.queued
         /// What was heard: through the last sentence the device finished, and on a cut, into the
@@ -260,7 +262,26 @@ final class DeviceSpeech: @unchecked Sendable {
         }
     }
 
-    func speak(parts: [SpeechJobManager.Part], client: String, device: String, speaker: String? = nil) async -> Speak {
+    /// The speaker went off ("Operator, stop talking"): everything in progress, on every device,
+    /// stops where it got to.
+    func stopAll(why: String) {
+        queue.async { [self] in
+            let now = deps.now()
+            for job in jobs.values where job.state == .inProgress {
+                job.offset = heardAt(job, now)
+                end(job, .cancelledByClient, why: why)
+            }
+        }
+    }
+
+    /// A connected device to play on when the user is on a phone without Voice Operator's app
+    /// listening (Spaceterm's phone page): the one that connected last. Any thread.
+    func latestDevice() -> (client: String, device: String)? {
+        queue.sync { devices.values.max { $0.token < $1.token }.map { ($0.client, $0.name) } }
+    }
+
+    func speak(parts: [SpeechJobManager.Part], client: String, device: String, speaker: String? = nil,
+               signOff: Bool = false) async -> Speak {
         let segments = SpeechJobManager.segments(parts)
         return await onQueue { [self] in
             let key = Self.key(client: client, device: device)
@@ -268,6 +289,7 @@ final class DeviceSpeech: @unchecked Sendable {
             let job = Job(id: deps.newID(), key: key, token: target.token, segments: segments)
             job.speaker = speaker
             job.device = device
+            job.signOff = signOff
             jobs[job.id] = job
             setBusy(+1)
             deps.log("device speech \(job.id): \(segments.count) sentence(s) for \(client)'s \(device)")
@@ -400,6 +422,12 @@ final class DeviceSpeech: @unchecked Sendable {
     private func end(_ job: Job, _ state: State, why: String? = nil) {
         change(job) { $0.state = state }
         playing.withLock { if $0[job.device]?.id == job.id { $0[job.device] = nil } }
+        // A consumer finished what it had to say: hands-free may sign it off ("Juniper out."), as
+        // for speech on the Mac — wherever the reply played, its sign-off plays too.
+        if state == .completed, !job.signOff, let speaker = job.speaker,
+           !jobs.values.contains(where: { $0 !== job && $0.speaker == speaker && $0.state == .inProgress }) {
+            HandsFreeService.shared.finishedSpeaking(speaker)
+        }
         setBusy(-1)
         ended.append(job.id)
         while ended.count > Self.keepFinished { jobs[ended.removeFirst()] = nil }

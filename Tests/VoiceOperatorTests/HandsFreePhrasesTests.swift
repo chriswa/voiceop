@@ -119,6 +119,20 @@ final class HandsFreePhrasesTests: XCTestCase {
         }
     }
 
+    func testTheMicrophoneAndTheSpeakerApart() {
+        XCTAssertEqual(command("Operator, stop talking."), .stopTalking)
+        XCTAssertEqual(command("Operator, stop listening."), .stopListening)
+        XCTAssertEqual(command("Operator, speak only."), .speakOnly)
+        XCTAssertEqual(command("Operator, speaking only"), .speakOnly)
+        XCTAssertEqual(command("Operator, listen only."), .listenOnly)
+        XCTAssertEqual(command("Okay Operator, listening only"), .listenOnly)
+        typealias C = HandsFreePhrases.OperatorCommand
+        XCTAssertEqual([C.lock, .stopTalking, .stopListening, .speakOnly, .listenOnly, .unlock].map(\.micLocked),
+                       [true, nil, true, true, false, false])
+        XCTAssertEqual([C.lock, .stopTalking, .stopListening, .speakOnly, .listenOnly, .unlock].map(\.speakerOn),
+                       [false, false, nil, true, false, true])
+    }
+
     func testOperatorHangsUp() {
         for text in ["Operator, hang up.", "Operator, disconnect.", "Operator, end call.", "Operator, end the call",
                      "Operators, hang up", "Okay Operator, hang up.", "Operator, um, disconnect"] {
@@ -128,7 +142,7 @@ final class HandsFreePhrasesTests: XCTestCase {
 
     func testOperatorLocksAndUnlocks() {
         for text in ["Operator, lock.", "Operator, end conversation.", "Operator, and conversation", "Operator, end the conversation.",
-                     "Operator, stop talking.", "Operator, stop listening.", "Operator, shutdown.", "Operator, shut down",
+                     "Operator, stop.", "Operator, stop conversation.", "Operator, shutdown.", "Operator, shut down",
                      "Okay Operator, lock.", "Operator locking.", "Operator, locked."] {
             XCTAssertEqual(command(text), .lock, text)
         }

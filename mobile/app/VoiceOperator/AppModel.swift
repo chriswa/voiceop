@@ -55,6 +55,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var phase = "off"
     @Published private(set) var focus: String?
     @Published private(set) var locked = false
+    /// Voice Operator's speaker: off, speech for the user is refused ("Operator, stop talking").
+    @Published private(set) var speakerOn = true
     @Published private(set) var agents: [Agent] = []
     @Published private(set) var phrases: [Phrase] = []
     @Published private(set) var userPlace = ""
@@ -148,6 +150,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 self?.pendingTone(line)
             } else if line.contains("\"type\":\"speaking\"") {
                 self?.speakingFor(line)
+            } else if line.contains("\"type\":\"speaker\"") {
+                self?.speakerOn = !line.contains("\"on\":false")
             } else if line.contains("\"type\":\"install-") {
                 self?.installAnswer(line)
             } else {
@@ -468,9 +472,12 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             guard let say = p["say"] else { return nil }
             return Phrase(say: say, group: p["group"] ?? "control")
         }
-        if let attention = message["attention"] as? [String: Any], !handsFreeOn {
-            focus = attention["focus"] as? String
-            locked = attention["locked"] as? Bool ?? false
+        if let attention = message["attention"] as? [String: Any] {
+            if !handsFreeOn {
+                focus = attention["focus"] as? String
+                locked = attention["locked"] as? Bool ?? false
+            }
+            speakerOn = attention["speaker"] as? Bool ?? true
         }
         if let user = message["user"] as? [String: Any] { userPlace = user["place"] as? String ?? "" }
         updateVersion = (message["update"] as? [String: Any])?["version"] as? String

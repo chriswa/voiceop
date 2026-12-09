@@ -240,9 +240,11 @@ final class AppCoordinator: NSObject, NSApplicationDelegate {
                 self?.menuBar.speechOnPhone = UserWhereabouts.shared.speechTarget != .mac
             }
         }
-        // "Operator, lock" silences speech, as Mute Speech does, and unlocking gives it back — unless
-        // it was muted before the lock, which is the user's own.
-        HandsFreeService.shared.onLockChanged = { [weak self] locked in
+        // The speaker off ("Operator, stop talking", "lock", "listen only") silences speech, as Mute
+        // Speech does — refused, not held — and back on gives it back, unless it was muted before,
+        // which is the user's own.
+        HandsFreeService.shared.onSpeakerChanged = { [weak self] on in
+            let locked = !on
             DispatchQueue.main.async {
                 guard let self else { return }
                 if locked {

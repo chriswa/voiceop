@@ -262,7 +262,8 @@ struct BottomBar: View {
     /// Under the button: where your words go.
     private var caption: String {
         // The phrase that set it, to bring "Operator, unlock" to mind.
-        if model.locked { return "Operator lock" }
+        if model.locked { return model.speakerOn ? "Speak only" : "Operator lock" }
+        if !model.speakerOn, model.handsFreeOn { return "Listen only" }
         guard model.handsFreeOn else { return model.streamConnected ? "Hands-free off" : "Not connected" }
         if model.handsFreeStarting { return model.streamConnected ? "Starting the microphone…" : "Reaching the Mac…" }
         // An agent's voice playing here: whose ("Earwig speaking"), until it finishes.
@@ -272,7 +273,7 @@ struct BottomBar: View {
     }
 
     private var captionColor: Color {
-        if model.locked { return .red }
+        if model.locked || (!model.speakerOn && model.handsFreeOn) { return .red }
         return model.handsFreeOn ? .white : Palette.onDock
     }
 }
@@ -413,7 +414,7 @@ struct HandsFreeButton: View {
         case .off: "Hands-free off"
         case .split: "Split attention — start with a name"
         case .always: "Always listening — just talk"
-        case .locked: "Locked — only \u{201C}Operator, unlock\u{201D}"
+        case .locked: "Microphone locked — only what is said to Operator"
         }
     }
 

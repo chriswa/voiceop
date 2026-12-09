@@ -100,22 +100,42 @@ enum UserSpeech {
     /// Every consumer's wait for its voice gets it (`speak`); one thinking first says so itself:
     /// Operator here, Earwig and Spaceterm over `POST /v1/user/pending-tone`.
     static func working() {
+        // The speaker off, nothing is coming: no sonar for it.
+        guard HandsFreeService.shared.speakerOn else { return }
         HandsFreeService.shared.toPhoneSpeakerLater(["type": "pending-tone", "on": true, "tone": "sonar"])
     }
 
-    static func speak(parts: [SpeechJobManager.Part], client: String?) async -> Outcome {
-        // Muted — Mute Speech, or "Operator, lock" — nothing plays anywhere: the Mac's queue refuses it.
-        if await SpeechJobManager.shared.isMuted { return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client)) }
+    /// The only way speech reaches the user (2026-12-08): a consumer says what, and this says where —
+    /// a reply and its sign-off always in the same place. `signOff`: "Juniper out." itself.
+    static func speak(parts: [SpeechJobManager.Part], client: String?, signOff: Bool = false) async -> Outcome {
+        // Muted — the speaker off ("Operator, stop talking", "lock"), or Mute Speech — nothing plays
+        // anywhere: the Mac's queue refuses it, and a sonar the consumer started for it stops.
+        if !HandsFreeService.shared.speakerOn {
+            // Refused here too: the Mac's queue is muted on the main thread, a moment later.
+            HandsFreeService.shared.toPhoneSpeakerLater(["type": "pending-tone", "on": false])
+            return .mac(.init(id: "", state: .cancelledByClient, playbackState: nil, characterOffset: 0,
+                              error: "speech_muted", version: 0))
+        }
+        if await SpeechJobManager.shared.isMuted {
+            HandsFreeService.shared.toPhoneSpeakerLater(["type": "pending-tone", "on": false])
+            return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client, signOff: signOff))
+        }
         if case .phone(let device) = UserWhereabouts.shared.speechTarget {
             // Its voice is being made: the sonar until the first sentence plays. And whose it is, for
             // the app to say ("Earwig speaking") while it plays.
             working()
             HandsFreeService.shared.toPhoneSpeakerLater(["type": "speaking", "client": client ?? NSNull()])
-            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device, speaker: client)
+            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: phoneClient, device: device, speaker: client,
+                                                         signOff: signOff)
             if case .accepted = spoken { return .device(spoken) }
             // Gone between the check and the call: the Mac instead.
+        } else if case .phone = UserWhereabouts.shared.place, let other = DeviceSpeech.shared.latestDevice() {
+            // On a phone without Voice Operator's app listening: a page there that plays speech (Spaceterm's).
+            let spoken = await DeviceSpeech.shared.speak(parts: parts, client: other.client, device: other.device,
+                                                         speaker: client, signOff: signOff)
+            if case .accepted = spoken { return .device(spoken) }
         }
-        return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client))
+        return .mac(await SpeechJobManager.shared.enqueue(parts: parts, client: client, signOff: signOff))
     }
 
     /// Say it, and return once it has been said (or `timeout` seconds have passed).

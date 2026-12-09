@@ -257,6 +257,8 @@ final class SpeechHTTPService: @unchecked Sendable {
                 return .init(status: 400, object: ["error": "invalid_body", "detail": "on: true or false"])
             }
             let tone = o["tone"] as? String ?? "sonar"
+            // The speaker off, nothing is coming: no sonar for it.
+            if on, !HandsFreeService.shared.speakerOn { return .init(status: 200, object: ["to": "none", "speaker": false]) }
             let sent = HandsFreeService.shared.toPhoneSpeaker(["type": "pending-tone", "on": on, "tone": tone])
             return .init(status: 200, object: ["to": sent ? "phone" : "none"])
         }
@@ -265,16 +267,17 @@ final class SpeechHTTPService: @unchecked Sendable {
         }
         if r.method == "POST", r.path == "/v1/speech" {
             let parts: [SpeechJobManager.Part]
-            // `device: "@user"`: wherever the user is (`UserSpeech`) — the phone app, or here.
-            let toUser = Self.deviceTarget(r.body)?.device == Self.userDevice
-            // `client` alone (no `device`): a hands-free consumer speaking here — in its voice, and cut off for it.
-            let client = Self.deviceTarget(r.body) == nil || toUser ? Self.speakingClient(r.body) : nil
+            // Consumers send text; Voice Operator says where it plays (2026-12-08): wherever the user
+            // is (`UserSpeech`), the reply and its sign-off alike. A `device` in the body is ignored
+            // (Earwig's old builds sent the Mac's speech here while its sign-off went to the phone).
+            // `client`: the consumer speaking — its voice, and cut off for it.
+            let client = Self.speakingClient(r.body)
             switch SpeechRequestBody.parts(from: r.body,
                                            defaultVoice: client.flatMap(HandsFreeVoices.shared.voice(for:)) ?? SpeechRequestBody.defaultVoice) {
             case .success(let parsed): parts = parsed
             case .failure(let rejection): return .init(status: rejection.status, object: rejection.object)
             }
-            if toUser, !ServiceMode.isService {
+            if !ServiceMode.isService {
                 switch await UserSpeech.speak(parts: parts, client: client) {
                 case .device(.accepted(let result)): return .init(status: 202, object: object(result))
                 case .device: return .init(status: 503, object: ["error": "speech_unavailable"])

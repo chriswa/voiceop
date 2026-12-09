@@ -413,7 +413,7 @@ final class HandsFreeEngine: @unchecked Sendable {
         guard on != locked else { return }
         locked = on
         listener.setConversation(conversation)
-        deps.log(on ? "locked (\(why)): nothing heard but \"Operator, unlock\"" : "unlocked (\(why)): split attention")
+        deps.log(on ? "microphone locked (\(why)): nothing heard but what is said to Operator" : "microphone unlocked (\(why))")
         deps.record("lock", ["locked": on, "why": why])
         publishState()
     }
@@ -845,11 +845,12 @@ final class HandsFreeEngine: @unchecked Sendable {
         deps.log("\(text.count) chars to \(utterance.client) (ended on \(reason)"
                  + (utterance.interrupted ? ", having cut it off" : "") + (command.map { ", \($0.name)" } ?? "") + ")")
         if let command {
-            emit(nil, .heard(text: text, outcome: locked && command != .unlock ? "locked" : "command", client: command.name))
+            emit(nil, .heard(text: text, outcome: locked && command.reachesAgent ? "locked" : "command", client: command.name))
             operatorCommand(command, utterance)
             return
         }
-        if locked {
+        // Locked, nothing reaches the agents; what is said to Operator still does.
+        if locked, utterance.client != OperatorAgent.name {
             emit(nil, .heard(text: text, outcome: "locked", client: utterance.client))
             deps.log("\(text.count) chars dropped: locked")
             deps.record("dropped-locked", ["client": utterance.client, "chars": text.count])
@@ -873,10 +874,11 @@ final class HandsFreeEngine: @unchecked Sendable {
         cueMode()
     }
 
-    /// One of Operator's commands. While locked, only `unlock` counts. Locking tells every consumer
-    /// to go quiet — their voices cut off — as "end conversation" always did. Operator is not asked.
+    /// One of Operator's commands. While the microphone is locked, all but those with words for an
+    /// agent (call, tell) count. The speaker going off tells every consumer to go quiet — their
+    /// voices cut off. Operator is not asked; the host does the speaker (`operatorCommanded`).
     private func operatorCommand(_ command: HandsFreePhrases.OperatorCommand, _ utterance: Utterance) {
-        if locked, command != .unlock {
+        if locked, command.reachesAgent {
             deps.log("\"\(command.name)\" dropped: locked")
             deps.record("dropped-locked", ["client": utterance.client, "command": command.name])
         } else {
@@ -890,11 +892,16 @@ final class HandsFreeEngine: @unchecked Sendable {
             case .tell(let client, let message):
                 relay(message, to: client, why: "tell")
             case .hangUp: changeFocus(nil, why: "\"Operator, hang up\"")
-            case .unlock: changeLock(false, why: "\"Operator, unlock\"")
-            case .lock:
-                changeLock(true, why: "\"Operator, lock\"")
-                for other in consumers.keys.sorted() where other != OperatorAgent.name {
-                    emit(other, .transcript(text: "", trigger: nil, body: "", interrupted: false, reason: "lock", command: .quiet))
+            case .lock, .stopTalking, .stopListening, .speakOnly, .listenOnly, .unlock:
+                let why = "\"Operator, \(command.name.replacingOccurrences(of: "-", with: " "))\""
+                if let micLocked = command.micLocked {
+                    // Unlocked: split attention. A change only the speaker sees leaves attention be.
+                    if micLocked != locked || command == .unlock { changeLock(micLocked, why: why) }
+                }
+                if command.speakerOn == false {
+                    for other in consumers.keys.sorted() where other != OperatorAgent.name {
+                        emit(other, .transcript(text: "", trigger: nil, body: "", interrupted: false, reason: "lock", command: .quiet))
+                    }
                 }
             }
         }

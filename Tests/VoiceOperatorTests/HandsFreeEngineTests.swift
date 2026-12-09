@@ -1153,14 +1153,14 @@ final class OperatorAgentTests: XCTestCase {
     }
 
     func testEveryWayOfSayingLockLocks() {
-        for phrase in ["Operator, end conversation.", "Operator, stop talking.", "Operator, stop listening.", "Operator, shutdown."] {
+        for phrase in ["Operator, end conversation.", "Operator, stop.", "Operator, stop conversation.", "Operator, stop listening.", "Operator, speak only.", "Operator, shutdown."] {
             let h = withOperator()
             h.say(phrase)
             XCTAssertTrue(h.engine.locked, phrase)
         }
     }
 
-    func testLockedEverythingButOperatorUnlockIsDropped() {
+    func testLockedEverythingButWhatIsSaidToOperatorIsDropped() {
         let h = withOperator()
         h.say("Operator, lock.")
         let dictations = h.dictations.count
@@ -1170,11 +1170,9 @@ final class OperatorAgentTests: XCTestCase {
         }
         XCTAssertEqual(h.dictations.count, dictations)
         XCTAssertTrue(h.engine.locked)
-        // Operator by name is dictated, but only unlock counts: anything else is dropped, Operator not told.
-        let told = h.transcripts.count
+        // Operator by name is heard: a question for it is answered, nothing reaches an agent.
         h.say("Operator, what's Kevin doing?")
-        XCTAssertEqual(h.transcripts.count, told)
-        XCTAssertEqual(h.recorded("dropped-locked").count, 1)
+        XCTAssertEqual(h.transcripts.last?.client, OperatorAgent.name)
         XCTAssertTrue(h.engine.locked)
         h.say("Okay Operator, unlock.")
         XCTAssertFalse(h.engine.locked)
@@ -1261,8 +1259,42 @@ final class OperatorAgentTests: XCTestCase {
         h.say("Operator, lock.")
         h.say("Operator, hang up.")
         h.say("Operator, unlock.")
-        XCTAssertEqual(h.told, ["command:call", "command:hang-up", "command:lock", "lock:true", "command:unlock", "lock:false"],
-                       "a command dropped while locked is not answered")
+        XCTAssertEqual(h.told, ["command:call", "command:hang-up", "command:lock", "lock:true", "command:hang-up", "command:unlock", "lock:false"],
+                       "every command but call and tell is answered while locked")
+    }
+
+    func testLockedTheMicrophoneStillHearsOperatorButNotCallOrTell() {
+        let h = withOperator()
+        h.say("Operator, stop listening.")
+        XCTAssertTrue(h.engine.locked)
+        let before = h.transcripts.count
+        h.say("Operator, call Control.")
+        h.say("Operator, tell Control that it is done.")
+        XCTAssertNil(h.engine.focus, "no call through a locked microphone")
+        XCTAssertTrue(h.transcripts.dropFirst(before).allSatisfy { $0.client == OperatorAgent.name || $0.text.isEmpty },
+                      "nothing reaches an agent")
+        h.say("Operator, what's the battery?")
+        XCTAssertEqual(h.transcripts.last?.client, OperatorAgent.name, "a question for Operator is heard")
+        h.say("Operator, listen only.")
+        XCTAssertFalse(h.engine.locked)
+    }
+
+    func testStopTalkingQuietsTheAgentsAndLeavesTheMicrophone() {
+        let h = withOperator()
+        h.engine.setFocus("spaceterm", why: "test")
+        h.say("Operator, stop talking.")
+        XCTAssertFalse(h.engine.locked)
+        XCTAssertEqual(h.engine.focus, "spaceterm", "attention is left where it was")
+        XCTAssertEqual(h.transcripts.filter { $0.command == .quiet }.map(\.client), ["spaceterm"])
+        h.say("Operator, unlock.")
+        XCTAssertNil(h.engine.focus, "unlock: split attention")
+    }
+
+    func testSpeakOnlyLocksTheMicrophoneWithoutQuietingAnyone() {
+        let h = withOperator()
+        h.say("Operator, speak only.")
+        XCTAssertTrue(h.engine.locked)
+        XCTAssertTrue(h.transcripts.allSatisfy { $0.command != .quiet })
     }
 
     func testEverythingHeardIsToldToTheSourceWithWhatBecameOfIt() {

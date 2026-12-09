@@ -124,10 +124,19 @@ enum HandsFreePhrases {
     ///   always listening to it (the phone app's handset).
     /// - `hangUp`: "Operator, hang up", "disconnect", "end call" — back to split
     ///   attention (the walkie-talkie).
-    /// - `lock`: "Operator, lock", and "end conversation", "stop talking", "stop
-    ///   listening", "shutdown" — every word dropped but "Operator, unlock",
-    ///   and every consumer told to go quiet.
-    /// - `unlock`: back to split attention.
+    ///
+    /// The microphone and the speaker are two settings (2026-12-08). Stopped
+    /// three ways, and only "Operator, unlock" brings both back:
+    /// - `lock`: "Operator, lock", "stop", "stop conversation", "end
+    ///   conversation", "shutdown" — the microphone locked and the speaker off.
+    /// - `stopTalking`: the speaker off; the microphone as it was.
+    /// - `stopListening`: the microphone locked; the speaker as it was.
+    /// - `speakOnly`: "speak only", "speaking only" — speaker on, microphone locked.
+    /// - `listenOnly`: "listen only", "listening only" — microphone on, speaker off.
+    /// - `unlock`: both back, in split attention.
+    /// A locked microphone hears nothing for the agents, but everything said
+    /// to Operator; the speaker off, speech is refused, not held (it goes stale),
+    /// and every consumer is told to go quiet.
     enum OperatorCommand: Equatable, Sendable {
         /// The consumer called, and what was said to it after its name, if anything.
         case call(String, message: String? = nil)
@@ -137,6 +146,10 @@ enum HandsFreePhrases {
         case tell(String, message: String)
         case hangUp
         case lock
+        case stopTalking
+        case stopListening
+        case speakOnly
+        case listenOnly
         case unlock
 
         var name: String {
@@ -145,7 +158,36 @@ enum HandsFreePhrases {
             case .tell: "tell"
             case .hangUp: "hang-up"
             case .lock: "lock"
+            case .stopTalking: "stop-talking"
+            case .stopListening: "stop-listening"
+            case .speakOnly: "speak-only"
+            case .listenOnly: "listen-only"
             case .unlock: "unlock"
+            }
+        }
+
+        /// What it leaves the microphone and the speaker as; nil, unchanged.
+        var micLocked: Bool? {
+            switch self {
+            case .lock, .stopListening, .speakOnly: true
+            case .listenOnly, .unlock: false
+            default: nil
+            }
+        }
+
+        var speakerOn: Bool? {
+            switch self {
+            case .lock, .stopTalking, .listenOnly: false
+            case .speakOnly, .unlock: true
+            default: nil
+            }
+        }
+
+        /// Words for an agent: nothing an agent hears gets past a locked microphone.
+        var reachesAgent: Bool {
+            switch self {
+            case .call, .tell: true
+            default: false
             }
         }
     }
@@ -160,13 +202,17 @@ enum HandsFreePhrases {
     static let lockPhrases: [[String]] = [
         // "Operator locking." as dictation wrote it (December 8); "locked" the same way.
         ["lock"], ["locking"], ["locked"],
+        ["stop"], ["stop", "conversation"], ["stop", "the", "conversation"],
         ["end", "conversation"], ["end", "the", "conversation"],
         // "End conversation" as dictation often writes it.
         ["and", "conversation"], ["and", "the", "conversation"],
-        ["stop", "talking"], ["stop", "listening"],
         // "shutdown", "shut down" and "shut-down" are how dictation writes it.
         ["shutdown"], ["shut", "down"],
     ]
+    static let stopTalkingPhrases: [[String]] = [["stop", "talking"]]
+    static let stopListeningPhrases: [[String]] = [["stop", "listening"]]
+    static let speakOnlyPhrases: [[String]] = [["speak", "only"], ["speaking", "only"]]
+    static let listenOnlyPhrases: [[String]] = [["listen", "only"], ["listening", "only"]]
     static let unlockPhrases: [[String]] = [["unlock"], ["unlocking"], ["unlocked"]]
 
     /// Lowercased letters-only words, "lemme" as dictation sometimes writes "let me".
@@ -196,6 +242,10 @@ enum HandsFreePhrases {
         guard addressingWords(spokenWords(trimmed), words: operatorWords) > 0 else { return nil }
         let said = withoutLeadIn(phraseWords(body(trimmed, words: operatorWords)))
         if lockPhrases.contains(said) { return .lock }
+        if stopTalkingPhrases.contains(said) { return .stopTalking }
+        if stopListeningPhrases.contains(said) { return .stopListening }
+        if speakOnlyPhrases.contains(said) { return .speakOnly }
+        if listenOnlyPhrases.contains(said) { return .listenOnly }
         if unlockPhrases.contains(said) { return .unlock }
         if hangUpPhrases.contains(said) { return .hangUp }
         return call(body(trimmed, words: operatorWords), consumers: consumers)
@@ -258,7 +308,11 @@ enum HandsFreePhrases {
         ["group": "operator", "say": "Operator, call …"],
         ["group": "operator", "say": "Operator, tell …  ·  ask …"],
         ["group": "operator", "say": "Operator, hang up  ·  disconnect  ·  end call"],
-        ["group": "operator", "say": "Operator, lock  ·  end conversation  ·  stop talking  ·  stop listening  ·  shutdown"],
+        ["group": "operator", "say": "Operator, lock  ·  stop  ·  stop conversation  ·  end conversation  ·  shutdown"],
+        ["group": "operator", "say": "Operator, stop talking"],
+        ["group": "operator", "say": "Operator, stop listening"],
+        ["group": "operator", "say": "Operator, speak only  ·  speaking only"],
+        ["group": "operator", "say": "Operator, listen only  ·  listening only"],
         ["group": "operator", "say": "Operator, unlock"],
         ["group": "operator", "say": "Operator, dictate …"],
         ["group": "operator", "say": "Operator, power  ·  battery"],

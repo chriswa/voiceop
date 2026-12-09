@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import Network
 
 /// Hands-free as a service: clients — consumers — connect, register a trigger
@@ -56,6 +57,13 @@ final class HandsFreeService: @unchecked Sendable {
     let queue = DispatchQueue(label: "com.voiceop.hands-free")
     /// Operator's lock went on or off (on `queue`): the app mutes speech while it holds.
     var onLockChanged: ((Bool) -> Void)?
+    /// The speaker went off ("Operator, stop talking", "lock", "listen only") or came back on
+    /// ("unlock", "speak only"), called on `queue`: the host refuses speech while it is off.
+    var onSpeakerChanged: ((Bool) -> Void)?
+    /// Whether speech for the user may play: off, it is refused (stale by the time it could play).
+    /// Any thread.
+    var speakerOn: Bool { speaker.withLock { $0 } }
+    private let speaker = OSAllocatedUnfairLock(initialState: true)
 
     /// What the rest of the app tells hands-free, from any thread.
     let host = Host()
@@ -362,14 +370,20 @@ final class HandsFreeService: @unchecked Sendable {
         Log.log("hands-free: \(text.count) chars dictated, on the Mac's clipboard")
     }
 
-    /// "Operator, lock" is being answered: the mute waits for "Locked." to be said. On `queue`.
-    private var announcingLock = false
-
     /// Each of Operator's commands answered aloud, where the user is (2026-12-07): the agent called
     /// says it is there in its own voice ("Earwig here."), and Operator says "Disconnected.",
-    /// "Locked." or "Unlocked." On `queue`.
+    /// "Unlocked." and the like. Confirmations follow the speaker: one that leaves it off is the
+    /// cue alone (2026-12-08). The speaker is set here, before the engine acts. On `queue`.
     private func announce(_ command: HandsFreePhrases.OperatorCommand) {
         let operatorVoice = operatorAgent.voice
+        if let on = command.speakerOn { setSpeaker(on, why: "\"Operator, \(command.name.replacingOccurrences(of: "-", with: " "))\"") }
+        /// Said once speech is given back (the host unmutes on the main thread).
+        func sayOnceUnmuted(_ text: String) {
+            Task {
+                for _ in 0..<15 where await SpeechJobManager.shared.isMuted { try? await Task.sleep(for: .milliseconds(100)) }
+                await UserSpeech.speakAndWait(parts: [.init(text: text, voice: operatorVoice)], client: OperatorAgent.name)
+            }
+        }
         switch command {
         case .call(let client, _):
             let name = clients[client]?.words.first?.capitalized ?? client.capitalized
@@ -380,23 +394,15 @@ final class HandsFreeService: @unchecked Sendable {
             break
         case .hangUp:
             Task { await UserSpeech.speakAndWait(parts: [.init(text: "Disconnected.", voice: operatorVoice)], client: OperatorAgent.name) }
-        case .lock:
-            announcingLock = true
-            Task { [weak self] in
-                await UserSpeech.speakAndWait(parts: [.init(text: "Locked.", voice: operatorVoice)], client: OperatorAgent.name, timeout: 4)
-                self?.queue.async {
-                    guard let self else { return }
-                    self.announcingLock = false
-                    // Still locked: now silence speech.
-                    if self.engines.contains(where: \.locked) { self.onLockChanged?(true) }
-                }
-            }
+        case .lock, .stopTalking, .listenOnly:
+            // The speaker is off: the cue says it.
+            break
+        case .stopListening:
+            if speakerOn { sayOnceUnmuted("Not listening.") }
+        case .speakOnly:
+            sayOnceUnmuted("Speak only.")
         case .unlock:
-            // Speech is given back on the main thread (`onLockChanged`): "Unlocked." waits for it.
-            Task {
-                for _ in 0..<15 where await SpeechJobManager.shared.isMuted { try? await Task.sleep(for: .milliseconds(100)) }
-                await UserSpeech.speakAndWait(parts: [.init(text: "Unlocked.", voice: operatorVoice)], client: OperatorAgent.name)
-            }
+            sayOnceUnmuted("Unlocked.")
         }
     }
 
@@ -531,17 +537,13 @@ final class HandsFreeService: @unchecked Sendable {
     /// words need a name — so say so, radio style, in its voice: "Juniper out." (2026-12-06)
     func finishedSpeaking(_ client: String) {
         queue.async { [self] in
-            guard let registered = clients[client], !engines.isEmpty, engines.first?.focus == nil else { return }
+            // Not Operator: it answers and is done, and "Unlocked." needs no "Operator out."
+            guard client != OperatorAgent.name, let registered = clients[client], !engines.isEmpty,
+                  engines.first?.focus == nil else { return }
             let name = registered.words.first?.capitalized ?? client
             let voice = HandsFreeVoices.shared.voice(for: client) ?? KokoroSynthesizer.defaultVoiceID
-            Task {
-                // Where the user is: on the phone, its app plays it (no sign-off chime there).
-                if case .phone = UserWhereabouts.shared.speechTarget {
-                    _ = await UserSpeech.speak(parts: [.init(text: "\(name) out.", voice: voice)], client: client)
-                } else {
-                    _ = await SpeechJobManager.shared.enqueue(parts: [.init(text: "\(name) out.", voice: voice)], client: client, signOff: true)
-                }
-            }
+            // Where the user is, as the reply was (`UserSpeech`).
+            Task { _ = await UserSpeech.speak(parts: [.init(text: "\(name) out.", voice: voice)], client: client, signOff: true) }
         }
     }
 
@@ -621,6 +623,7 @@ final class HandsFreeService: @unchecked Sendable {
         let engine = engines.first
         return ["type": "info", "agents": agents, "phrases": HandsFreePhrases.spokenGuide,
                 "attention": ["focus": engine?.focus.map { $0 as Any } ?? NSNull(), "locked": engine?.locked ?? false,
+                              "speaker": speakerOn,
                               "on": !engines.isEmpty],
                 "user": UserWhereabouts.shared.snapshot(),
                 "update": PhoneUpdate.offer(PhoneUpdate.staged(), running: running).map { ["version": $0.version] as Any } ?? NSNull()]
@@ -683,6 +686,28 @@ final class HandsFreeService: @unchecked Sendable {
             Log.log("hands-free: \(name) speaks as \(voice)")
         }
         connection.send(welcome)
+        // Whether speech will be refused, before the consumer finds out by trying.
+        connection.send(["type": "speaker", "on": speakerOn])
+    }
+
+    /// The speaker on or off, for everyone: the host's refusal, every consumer told, and off, what
+    /// is playing on a device stopped and the phone's sonar silenced. On `queue`.
+    private func setSpeaker(_ on: Bool, why: String) {
+        let changed = speaker.withLock { current -> Bool in
+            defer { current = on }
+            return current != on
+        }
+        guard changed else { return }
+        Log.log("hands-free: speaker \(on ? "on" : "off") (\(why))")
+        record.write("speaker", ["on": on, "why": why])
+        onSpeakerChanged?(on)
+        for client in clients.values { client.connection.send(["type": "speaker", "on": on]) }
+        // And the phone app's screen.
+        for connection in connections.values where connection.role == .speaker { connection.send(["type": "speaker", "on": on]) }
+        if !on {
+            DeviceSpeech.shared.stopAll(why: why)
+            toPhoneSpeakerLater(["type": "pending-tone", "on": false])
+        }
     }
 
     /// A consumer's `description`: what it is for, told to the user by Operator. Not limited here —
@@ -1212,8 +1237,7 @@ final class HandsFreeService: @unchecked Sendable {
         deps.lockChanged = { [weak self] locked in
             guard let self, let engine = engineRef else { return }
             for other in self.engines where other !== engine { other.setLocked(locked, why: "said on another source") }
-            // "Operator, lock" mutes speech once "Locked." has been said (`announce`).
-            if !(locked && self.announcingLock) { self.onLockChanged?(locked) }
+            self.onLockChanged?(locked)
         }
         deps.operatorCommanded = { [weak self] command in self?.announce(command) }
         let engine = HandsFreeEngine(owner: owner, words: words, scorer: EnergyScorer(), deps: deps)

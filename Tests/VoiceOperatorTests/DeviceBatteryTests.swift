@@ -24,6 +24,15 @@ final class DeviceBatteryTests: XCTestCase {
         XCTAssertNil(DeviceBattery.airPods(fromProfiler: Data(#"{"SPBluetoothDataType":[{}]}"#.utf8)))
     }
 
+    func testAirPodsOnThePhoneAreSaidToBeThere() {
+        // December 8: listed, no levels — they were in the user's ears, on the phone.
+        let json = #"{"SPBluetoothDataType":[{"device_not_connected":[{"chriswa’s AirPods":{"device_address":"14:7A"}}]}]}"#
+        let found = DeviceBattery.airPods(fromProfiler: Data(json.utf8))
+        XCTAssertEqual(found?.elsewhere, true)
+        XCTAssertEqual(DeviceBattery.report(phone: phone, airPods: found),
+                       "Phone is 67%. Your AirPods are on the phone, and the phone doesn't let apps read their battery.")
+    }
+
     func testAskedOutrightNeedsNoModel() {
         for said in ["power", "Power.", "battery", "Batteries?", "okay, battery level"] {
             XCTAssertTrue(DeviceBattery.isAsked(said), said)

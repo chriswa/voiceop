@@ -228,6 +228,14 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         }
     }
 
+    /// The lock button: "Operator, lock" without the words. Only ever locks; the big button (hands-free
+    /// off, then on) is the way out of it.
+    func lock() {
+        guard handsFreeOn, !locked else { return }
+        record.write("lock-button", [:])
+        speakerLink.send(MacLink.json(["type": "lock"]))
+    }
+
     /// "Hey Siri, Voice Operator" turned hands-free on: once the microphone is up and Voice Operator
     /// is listening, Operator says "Listening." (spoken on the Mac's side, like all its speech).
     func announceListeningWhenReady() {

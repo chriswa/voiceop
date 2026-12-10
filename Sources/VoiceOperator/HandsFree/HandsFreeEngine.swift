@@ -878,9 +878,24 @@ final class HandsFreeEngine: @unchecked Sendable {
     /// agent (call, tell) count. The speaker going off tells every consumer to go quiet — their
     /// voices cut off. Operator is not asked; the host does the speaker (`operatorCommanded`).
     private func operatorCommand(_ command: HandsFreePhrases.OperatorCommand, _ utterance: Utterance) {
+        perform(command, client: utterance.client)
+        deps.record("transcribed", ["client": utterance.client, "addressed": true, "command": command.name, "locked": locked])
+        cueMode()
+    }
+
+    /// The phone app's lock button (2026-12-10): "Operator, lock" without the words — the same
+    /// lock, speaker off and cue, for every source. Only ever locks; already locked, nothing.
+    func lockByButton() {
+        guard !locked else { return }
+        deps.record("lock-button", [:])
+        perform(.lock, client: owner)
+        cueMode()
+    }
+
+    private func perform(_ command: HandsFreePhrases.OperatorCommand, client: String) {
         if locked, command.reachesAgent {
             deps.log("\"\(command.name)\" dropped: locked")
-            deps.record("dropped-locked", ["client": utterance.client, "command": command.name])
+            deps.record("dropped-locked", ["client": client, "command": command.name])
         } else {
             // Before the change, so the host knows a lock is spoken for before it hears of the lock.
             deps.operatorCommanded(command)
@@ -905,8 +920,6 @@ final class HandsFreeEngine: @unchecked Sendable {
                 }
             }
         }
-        deps.record("transcribed", ["client": utterance.client, "addressed": true, "command": command.name, "locked": locked])
-        cueMode()
     }
 
     /// Words Operator was asked to pass on, to `client` as if said to it.

@@ -250,6 +250,9 @@ struct BottomBar: View {
                 Button { settings = true } label: {
                     Image(systemName: "gearshape").font(.title2).foregroundStyle(Palette.onDock)
                 }
+                // The lock, small, above the gear — the gear where it always was. It only ever locks
+                // ("Operator, lock"); the big button is the way back.
+                .overlay(alignment: .top) { lockButton.offset(y: -46) }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .accessibilityLabel("Settings")
             }
@@ -257,6 +260,18 @@ struct BottomBar: View {
             .padding(.top, 12)
             .padding(.bottom, bottomPadding)
         }
+    }
+
+    private var canLock: Bool { model.handsFreeOn && model.streamConnected && !model.locked }
+
+    private var lockButton: some View {
+        Button { model.lock() } label: {
+            Image(systemName: "lock").font(.title3).foregroundStyle(Palette.onDock)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .opacity(canLock ? 1 : 0.35)
+        .disabled(!canLock)
+        .accessibilityLabel(model.locked ? "Locked" : "Lock")
     }
 
     /// Under the button: where your words go.

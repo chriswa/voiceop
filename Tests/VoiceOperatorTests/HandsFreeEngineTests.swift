@@ -1152,6 +1152,19 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(h.recorded("lock").last?["locked"] as? Bool, true)
     }
 
+    func testTheLockButtonLocksAsSayingItDoesAndNeverUnlocks() {
+        let h = withOperator()
+        h.engine.lockByButton()
+        XCTAssertTrue(h.engine.locked)
+        XCTAssertNil(h.engine.focus)
+        XCTAssertEqual(h.lockChanges, [true])
+        XCTAssertEqual(h.cues.last, "splitAttention")
+        XCTAssertEqual(h.transcripts.first?.command, .quiet, "the others go quiet, as for the words")
+        h.engine.lockByButton()
+        XCTAssertTrue(h.engine.locked, "a second tap leaves it locked")
+        XCTAssertEqual(h.lockChanges, [true])
+    }
+
     func testEveryWayOfSayingLockLocks() {
         for phrase in ["Operator, end conversation.", "Operator, stop.", "Operator, stop conversation.", "Operator, stop listening.", "Operator, speak only.", "Operator, shutdown."] {
             let h = withOperator()

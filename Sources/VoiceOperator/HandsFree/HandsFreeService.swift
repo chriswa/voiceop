@@ -455,6 +455,13 @@ final class HandsFreeService: @unchecked Sendable {
             PhoneVolume.phoneReported(level: level, id: message["id"] as? String)
             return
         }
+        // The phone app's lock button: "Operator, lock" on that phone's stream, or any source if it has none.
+        if type == "lock" {
+            let engine = streams.values.first(where: { $0.device == connection.device })?.engine ?? engines.first
+            Log.log("hands-free: \(connection.device.isEmpty ? "a phone" : connection.device)'s lock button — \(engine == nil ? "nothing is listening" : "locked")")
+            engine?.lockByButton()
+            return
+        }
         if type == "install-update" { installUpdate(for: connection); return }
         // The phone app, once hands-free Siri started is listening: Operator says so, where the user is.
         if type == "operator-say", message["what"] as? String == "listening" {

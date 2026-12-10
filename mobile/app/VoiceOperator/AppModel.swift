@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import UIKit
 import VoiceOperatorAudio
@@ -145,6 +146,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
         streamLink.log = { [record] in record.log($0) }
         speakerLink.log = { [record] in record.log($0) }
+        // The record goes to the Mac too (~/Library/Logs/VoiceOperator-phone.jsonl), so a morning can be
+        // pieced together there with the phone out of reach; what was written while away goes on reconnecting.
+        record.forward = { [weak self] in self?.sendRecord() }
         handsFree.sendLine = { [weak self] in self?.streamLink.send($0) }
         handsFree.onRawEvent = { [weak self] in self?.handsFreeLine($0) }
         handsFree.admitAudio = { [weak self] pcm in
@@ -165,6 +169,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         speaker.sendLine = { [weak self] in self?.speakerLink.send($0) }
         speakerLink.onOpen = { [weak self] in
             self?.speakerConnected = true
+            self?.sendRecord()
             self?.speaker.transportOpened()
             self?.askInfo()
             self?.reportBattery()
@@ -197,7 +202,14 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
 
         mac = PairedMac.load()
         if let mac { connect(mac) }
-        record.write("launch", ["paired": mac != nil, "device": deviceName, "version": appVersion])
+        var launch: [String: Any] = ["paired": mac != nil, "device": deviceName, "version": appVersion,
+                                     "background": UIApplication.shared.applicationState == .background]
+        launch.merge(RunState.previous()) { a, _ in a }
+        record.write("launch", launch)
+        RunState.began()
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { RunState.alive(handsFree: self?.handsFreeOn ?? false) }
+        }
         // Opened again by the Mac after an update the user asked for: hands-free back on if it was.
         if UserDefaults.standard.bool(forKey: "resumeHandsFreeAfterUpdate") {
             UserDefaults.standard.removeObject(forKey: "resumeHandsFreeAfterUpdate")
@@ -242,7 +254,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     func setHandsFree(_ on: Bool, why: String) {
         guard on != handsFreeOn else { return }
         handsFreeOn = on
-        record.write("hands-free", ["on": on, "why": why])
+        let session = AVAudioSession.sharedInstance()
+        record.write("hands-free", ["on": on, "why": why, "route": VoiceAudioEngine.describeRoute(session.currentRoute),
+                                    "otherAudioPlaying": session.isOtherAudioPlaying])
         // Speech plays here only while hands-free is on (the Mac sends it back to itself when it goes
         // off), so the speaker — which also keeps the app awake in the background — follows it.
         if on {
@@ -567,6 +581,16 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         speakerLink.send(MacLink.json(["type": "battery", "level": Double(device.batteryLevel), "charging": charging]))
     }
 
+    // MARK: - The record, to the Mac
+
+    private func sendRecord() {
+        guard speakerConnected else { return }
+        let (lines, end) = record.unsent()
+        guard !lines.isEmpty else { return }
+        for line in lines { speakerLink.send(#"{"type":"phone-event","event":"# + line + "}") }
+        record.markSent(end)
+    }
+
     // MARK: - The transcript
 
     /// `conversation` (the latest, all at once) or `conversation-entry` (one more, as it happens).
@@ -639,7 +663,23 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 }
             }
         }
-        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+        // Everything the phone does with the app, for piecing a morning back together (December 10).
+        let states: [(NSNotification.Name, String)] = [
+            (UIApplication.willResignActiveNotification, "app-inactive"),
+            (UIApplication.willTerminateNotification, "app-terminate"),
+            (UIApplication.protectedDataWillBecomeUnavailableNotification, "screen-locked"),
+            (UIApplication.protectedDataDidBecomeAvailableNotification, "screen-unlocked"),
+            (UIApplication.didReceiveMemoryWarningNotification, "memory-warning"),
+        ]
+        for (name, kind) in states {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.record.write(kind, [:])
+                    if kind == "app-terminate" { RunState.ended("terminated") }
+                }
+            }
+        }
+                center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.record.write("app-background", [:])
                 self?.infoTimer?.invalidate()
@@ -668,6 +708,45 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     func engine(_ e: VoiceAudioEngine, log message: String) { record.log(message) }
     func engine(_ e: VoiceAudioEngine, record kind: String, detail: [String: Any]) { record.write(kind, detail) }
     var pageMicrophoneCaptureIdle: Bool { true }
+}
+
+/// How the last run of the app ended, for the next launch's record: alive every 15 s, and what it
+/// was doing; a run that never said it ended was killed — by iOS (memory, a crash) or a swipe.
+enum RunState {
+    private static let key = "runState"
+
+    static func previous() -> [String: Any] {
+        guard let last = UserDefaults.standard.dictionary(forKey: key) else { return ["previousRun": "none"] }
+        var out: [String: Any] = ["previousRun": last["ended"] as? String ?? "killed (no word of its end)"]
+        if let alive = last["alive"] as? Double {
+            out["previousAliveAgoSeconds"] = (Date().timeIntervalSince1970 - alive).rounded()
+            // The phone restarted since: its uptime is shorter than the time since.
+            out["phoneRestartedSince"] = ProcessInfo.processInfo.systemUptime < Date().timeIntervalSince1970 - alive
+        }
+        if let handsFree = last["handsFree"] as? Bool { out["previousHandsFree"] = handsFree }
+        if let version = last["version"] as? String { out["previousVersion"] = version }
+        return out
+    }
+
+    static func began() {
+        UserDefaults.standard.set(["alive": Date().timeIntervalSince1970,
+                                   "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"],
+                                  forKey: key)
+    }
+
+    static func alive(handsFree: Bool) {
+        var state = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        state["alive"] = Date().timeIntervalSince1970
+        state["handsFree"] = handsFree
+        UserDefaults.standard.set(state, forKey: key)
+    }
+
+    static func ended(_ how: String) {
+        var state = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        state["ended"] = how
+        state["alive"] = Date().timeIntervalSince1970
+        UserDefaults.standard.set(state, forKey: key)
+    }
 }
 
 /// The last "Operator, dictate …", kept across launches for the copy button.
@@ -701,7 +780,34 @@ final class EventRecord {
         let line: [String: Any] = ["t": Self.iso.string(from: Date()), "kind": kind, "detail": detail]
         guard JSONSerialization.isValidJSONObject(line), let data = try? JSONSerialization.data(withJSONObject: line) else { return }
         handle?.write(data + Data("\n".utf8))
+        forward?()
     }
+
+    /// Called after each line is written: the app sends what the Mac has not had (`unsent`).
+    var forward: (() -> Void)?
+
+    private static let sentKey = "eventsSentOffset"
+
+    /// The lines written since the last `markSent`, at most the last `limit` (older ones were the
+    /// phone's alone: the file on the phone has them).
+    func unsent(limit: Int = 2000) -> (lines: [String], end: UInt64) {
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("events.jsonl")
+        guard let reader = try? FileHandle(forReadingFrom: url) else { return ([], 0) }
+        defer { try? reader.close() }
+        let end = (try? reader.seekToEnd()) ?? 0
+        var from = UInt64(max(0, UserDefaults.standard.integer(forKey: Self.sentKey)))
+        if from > end { from = 0 }   // the file was replaced
+        guard from < end else { return ([], end) }
+        // A backlog over 4 MB: its last 4 MB only.
+        if end - from > 4_000_000 { from = end - 4_000_000 }
+        try? reader.seek(toOffset: from)
+        let data = (try? reader.readToEnd()) ?? Data()
+        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        if from > 0, UserDefaults.standard.integer(forKey: Self.sentKey) != Int(from) { lines = Array(lines.dropFirst()) }
+        return (Array(lines.suffix(limit)), end)
+    }
+
+    func markSent(_ end: UInt64) { UserDefaults.standard.set(Int(end), forKey: Self.sentKey) }
 
     func log(_ message: String) { write("log", ["message": message]) }
 }

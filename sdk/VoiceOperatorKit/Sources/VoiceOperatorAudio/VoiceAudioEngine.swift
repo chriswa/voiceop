@@ -1652,6 +1652,15 @@ public final class VoiceAudioEngine {
                 }
             }
         })
+        // An AirPods press while their microphone records (December 10: a triple tap reached nobody):
+        // iOS may say it as the input muting, and only that.
+        observers.append(center.addObserver(forName: AVAudioApplication.inputMuteStateChangeNotification, object: nil, queue: .main) { note in
+            let muted = (note.userInfo?[AVAudioApplication.muteStateKey] as? NSNumber)?.boolValue
+            MainActor.assumeIsolated {
+                self.record("input-mute-changed", ["muted": muted.map { $0 as Any } ?? NSNull(), "running": self.running,
+                                                   "route": Self.describeRoute(AVAudioSession.sharedInstance().currentRoute)])
+            }
+        })
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let previous = note.userInfo?[AVAudioSessionRouteChangePreviousRouteKey] as? AVAudioSessionRouteDescription
@@ -1695,7 +1704,7 @@ public final class VoiceAudioEngine {
     }
 
     /// As Spaceterm's NativeEvents describes them, for the record.
-    nonisolated static func describeRoute(_ route: AVAudioSessionRouteDescription) -> [String: Any] {
+    nonisolated public static func describeRoute(_ route: AVAudioSessionRouteDescription) -> [String: Any] {
         [
             "inputs": route.inputs.map { "\($0.portName) (\($0.portType.rawValue))" },
             "outputs": route.outputs.map { "\($0.portName) (\($0.portType.rawValue))" },

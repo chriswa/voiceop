@@ -467,6 +467,12 @@ final class HandsFreeService: @unchecked Sendable {
             engine?.lockByButton()
             return
         }
+        // The phone app's own record, line by line (its Documents/events.jsonl): kept here too, so what
+        // the phone did can be pieced together with the phone out of reach (December 10).
+        if type == "phone-event" {
+            if let event = message["event"] as? [String: Any] { PhoneEventLog.append(device: connection.device, event) }
+            return
+        }
         // The phone app's transcript: the latest of what passed between the user and the agents.
         if type == "conversation" {
             connection.send(["type": "conversation", "entries": Conversation.shared.recent().map(\.wire)])

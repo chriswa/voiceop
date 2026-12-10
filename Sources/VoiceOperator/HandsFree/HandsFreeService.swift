@@ -593,7 +593,11 @@ final class HandsFreeService: @unchecked Sendable {
     /// — turning hands-free on always starts there (2026-12-07) — locked if another source is.
     private func initialAttention(lost: HandsFreeEngine.Attention?, for engine: HandsFreeEngine) -> HandsFreeEngine.Attention {
         if let lost { return lost }
-        return .init(focus: nil, locked: engines.contains { $0 !== engine && $0.locked })
+        let locked = engines.contains { $0 !== engine && $0.locked }
+        // A fresh start is a clean slate: the speaker too, which a lock (or "stop talking") left off —
+        // or the microphone came back unlocked with speech still refused, "Listen only" (December 10).
+        if !locked, !speakerOn { setSpeaker(true, why: "hands-free turned on afresh") }
+        return .init(focus: nil, locked: locked)
     }
 
     /// The same, not waiting to know whether it went: safe from `queue` itself (Operator runs there).

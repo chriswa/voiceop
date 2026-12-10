@@ -99,6 +99,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private let streamLink = MacLink(label: "stream")
     private let speakerLink = MacLink(label: "speaker")
     let record = EventRecord()
+    private let volume = SystemVolume()
     /// The name Voice Operator knows this phone by, for its speech and its stream alike.
     let deviceName = UIDevice.current.name
     private var infoTimer: Timer?
@@ -138,6 +139,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             self?.speaker.transportOpened()
             self?.askInfo()
             self?.reportBattery()
+            self?.reportVolume(id: nil)
         }
         speakerLink.onClose = { [weak self] in
             self?.speakerConnected = false
@@ -152,6 +154,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 self?.speakingFor(line)
             } else if line.contains("\"type\":\"speaker\"") {
                 self?.speakerOn = !line.contains("\"on\":false")
+            } else if line.contains("\"type\":\"get-volume\"") || line.contains("\"type\":\"set-volume\"") {
+                self?.volumeAsked(line)
             } else if line.contains("\"type\":\"install-") {
                 self?.installAnswer(line)
             } else {
@@ -502,10 +506,45 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         speakerLink.send(MacLink.json(["type": "battery", "level": Double(device.batteryLevel), "charging": charging]))
     }
 
+    // MARK: - The system volume, for "Operator, volume …"
+
+    /// `{"type":"volume","level":0.5}` to the Mac; with `id`, the answer to its `get-volume`/`set-volume`.
+    private func reportVolume(id: String?) {
+        let level = volume.level
+        var detail: [String: Any] = ["level": Double(level)]
+        if let slider = volume.sliderLevel { detail["slider"] = Double(slider) }
+        if let id { detail["id"] = id }
+        record.write("volume", detail)
+        var message: [String: Any] = ["type": "volume", "level": Double(level)]
+        if let id { message["id"] = id }
+        speakerLink.send(MacLink.json(message))
+    }
+
+    /// The Mac's `get-volume` or `set-volume` (`level` 0…1): answered with the level iOS then says —
+    /// after a moment, for a change, so it has taken.
+    private func volumeAsked(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        let id = message["id"] as? String
+        guard message["type"] as? String == "set-volume", let level = (message["level"] as? NSNumber)?.floatValue else {
+            reportVolume(id: id)
+            return
+        }
+        let from = volume.level
+        let asked = volume.set(max(0, min(1, level)))
+        record.write("volume-set", ["from": Double(from), "to": Double(level), "slider": asked,
+                                    "active": UIApplication.shared.applicationState == .active])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            MainActor.assumeIsolated { self?.reportVolume(id: id) }
+        }
+    }
+
     // MARK: - The app coming and going
 
     private func observeApp() {
         let center = NotificationCenter.default
+        volume.onChange = { [weak self] _ in self?.reportVolume(id: nil) }
+        volume.start()
         UIDevice.current.isBatteryMonitoringEnabled = true
         for name in [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -516,6 +555,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.record.write("app-active", [:])
+                self.volume.mount()
                 self.streamLink.nudge()
                 self.speakerLink.nudge()
                 self.askInfo()

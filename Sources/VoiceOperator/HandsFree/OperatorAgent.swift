@@ -79,6 +79,14 @@ final class OperatorAgent: HandsFreeClientLink, @unchecked Sendable {
             Task { [weak self] in self?.speak(DeviceBattery.report(phone: DeviceBattery.phoneNow, airPods: DeviceBattery.airPodsNow())) }
             return
         }
+        // "Operator, volume …": the phone's system volume, read or set, no model.
+        if let request = PhoneVolume.request(question) {
+            Task { [weak self] in
+                let reply = await PhoneVolume.perform(request)
+                await self?.say(reply)
+            }
+            return
+        }
         Self.thinking.withLock { $0 += 1 }
         Task { [weak self] in
             defer {

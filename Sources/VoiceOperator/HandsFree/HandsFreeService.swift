@@ -449,6 +449,12 @@ final class HandsFreeService: @unchecked Sendable {
             DeviceBattery.phoneReported(level: level, charging: message["charging"] as? Bool ?? false)
             return
         }
+        if type == "volume" {
+            let level = (message["level"] as? NSNumber)?.doubleValue ?? -1
+            Log.log("hands-free: \(connection.device.isEmpty ? "a phone" : connection.device)'s volume: \(level)")
+            PhoneVolume.phoneReported(level: level, id: message["id"] as? String)
+            return
+        }
         if type == "install-update" { installUpdate(for: connection); return }
         // The phone app, once hands-free Siri started is listening: Operator says so, where the user is.
         if type == "operator-say", message["what"] as? String == "listening" {
@@ -591,6 +597,19 @@ final class HandsFreeService: @unchecked Sendable {
             guard let speaker = connections.values.first(where: {
                 $0.role == .speaker && $0.client == UserSpeech.phoneClient && $0.device == device
             }) else { return false }
+            speaker.send(message)
+            return true
+        }
+    }
+
+    /// A message for a phone app's speaker connection whether or not the user is on the phone —
+    /// "Operator, volume …" at the Mac — preferring the phone the user is on. Whether it went.
+    /// From any thread but `queue`.
+    func toAnyPhoneSpeaker(_ message: [String: Any]) -> Bool {
+        let preferred: String? = if case .phone(let device) = UserWhereabouts.shared.speechTarget { device } else { nil }
+        return queue.sync {
+            let speakers = connections.values.filter { $0.role == .speaker && $0.client == UserSpeech.phoneClient }
+            guard let speaker = speakers.first(where: { $0.device == preferred }) ?? speakers.first else { return false }
             speaker.send(message)
             return true
         }

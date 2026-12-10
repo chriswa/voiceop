@@ -198,6 +198,11 @@ final class HandsFreeService: @unchecked Sendable {
     // MARK: - Lifecycle
 
     func start() throws {
+        Conversation.shared.onAppend = { [weak self] entry in
+            var message = entry.wire
+            message["type"] = "conversation-entry"
+            self?.toEveryPhoneSpeakerLater(message)
+        }
         let path = Self.socketURL.path
         try? FileManager.default.removeItem(atPath: path)
         let parameters = NWParameters.tcp
@@ -462,6 +467,11 @@ final class HandsFreeService: @unchecked Sendable {
             engine?.lockByButton()
             return
         }
+        // The phone app's transcript: the latest of what passed between the user and the agents.
+        if type == "conversation" {
+            connection.send(["type": "conversation", "entries": Conversation.shared.recent().map(\.wire)])
+            return
+        }
         if type == "install-update" { installUpdate(for: connection); return }
         // The phone app, once hands-free Siri started is listening: Operator says so, where the user is.
         if type == "operator-say", message["what"] as? String == "listening" {
@@ -606,6 +616,16 @@ final class HandsFreeService: @unchecked Sendable {
             }) else { return false }
             speaker.send(message)
             return true
+        }
+    }
+
+    /// Every phone app's speaker connection, whoever the user is on: each new transcript entry.
+    /// From any thread.
+    func toEveryPhoneSpeakerLater(_ message: [String: Any]) {
+        queue.async { [self] in
+            for speaker in connections.values where speaker.role == .speaker && speaker.client == UserSpeech.phoneClient {
+                speaker.send(message)
+            }
         }
     }
 
@@ -1245,6 +1265,8 @@ final class HandsFreeService: @unchecked Sendable {
             emit: { [weak self] outgoing in
                 // Words that reached a consumer keep hands-free on (`idleLimit`).
                 if case .transcript(let text, _, _, _, _, _, _) = outgoing.event, !text.isEmpty { self?.lastHeard[sessionKey] = Date() }
+                // Words an agent was sent, for the phone app's transcript (`Conversation`).
+                if case .heard(let text, "sent", let client?) = outgoing.event { Conversation.shared.userSaid(text, to: client) }
                 emit(outgoing)
             },
             record: { kind, detail in

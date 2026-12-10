@@ -108,6 +108,13 @@ enum UserSpeech {
     /// The only way speech reaches the user (2026-12-08): a consumer says what, and this says where —
     /// a reply and its sign-off always in the same place. `signOff`: "Juniper out." itself.
     static func speak(parts: [SpeechJobManager.Part], client: String?, signOff: Bool = false) async -> Outcome {
+        // What an agent said, for the phone app's transcript (`Conversation`) — heard or not. Not a
+        // sign-off ("Juniper out."): that is the radio's, not the agent's.
+        if !signOff {
+            let jobsMuted = await SpeechJobManager.shared.isMuted
+            let muted = !HandsFreeService.shared.speakerOn || jobsMuted
+            Conversation.shared.agentSaid(parts.map(\.text).joined(separator: " "), client: client ?? "unknown", unheard: muted)
+        }
         // Muted — the speaker off ("Operator, stop talking", "lock"), or Mute Speech — nothing plays
         // anywhere: the Mac's queue refuses it, and a sonar the consumer started for it stops.
         if !HandsFreeService.shared.speakerOn {

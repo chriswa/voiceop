@@ -29,6 +29,8 @@ struct HomeView: View {
     @State private var settings = false
     /// A history entry tapped open, in full.
     @State private var opened: AppModel.Heard?
+    /// The page showing: 0, the main one; 1, the transcript.
+    @AppStorage("page") private var page = 0
 
     var body: some View {
         if model.mac == nil {
@@ -39,14 +41,24 @@ struct HomeView: View {
                 // the space under it is not wasted, and the button sits lower, nearer the thumb.
                 let inset = geometry.safeAreaInsets.bottom
                 VStack(spacing: 0) {
-                    List {
-                        if model.updateVersion != nil { updateSection }
-                        if let text = model.lastDictation { dictationSection(text) }
-                        agentsSection
-                        phraseGroup("Operator", group: "operator")
-                        if !model.heardHistory.isEmpty { historySection }
+                    // Two pages, swiped between as Earwig's card is, over the dock that stays put: the
+                    // main one, and the transcript. The last one shown comes back.
+                    TabView(selection: $page) {
+                        List {
+                            if model.updateVersion != nil { updateSection }
+                            if let text = model.lastDictation { dictationSection(text) }
+                            agentsSection
+                            phraseGroup("Operator", group: "operator")
+                            if !model.heardHistory.isEmpty { historySection }
+                        }
+                        .listStyle(.insetGrouped)
+                        .tag(0)
+                        TranscriptView(model: model).tag(1)
                     }
-                    .listStyle(.insetGrouped)
+                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .indexViewStyle(.page(backgroundDisplayMode: .always))
+                    // Each page's own colour up under the status bar, as the list's was before it was a page.
+                    .ignoresSafeArea(.container, edges: .top)
                     BottomBar(model: model, settings: $settings, bottomPadding: max(6, inset * 0.45))
                         .frame(height: max(140, geometry.size.height * 0.17) + inset * 0.45)
                 }

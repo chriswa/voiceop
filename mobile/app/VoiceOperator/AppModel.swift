@@ -40,6 +40,26 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         let client: String?
     }
 
+    /// One message between the user and an agent (Voice Operator's `Conversation`).
+    struct ConversationEntry: Identifiable, Equatable {
+        var id: String { "\(at)-\(from)" }
+        /// Milliseconds since 1970.
+        let at: Double
+        let from: String
+        let to: String
+        let text: String
+        let unheard: Bool
+        var fromUser: Bool { from == "user" }
+        var date: Date { Date(timeIntervalSince1970: at / 1000) }
+
+        init?(_ o: [String: Any]) {
+            guard let at = (o["at"] as? NSNumber)?.doubleValue, let from = o["from"] as? String,
+                  let to = o["to"] as? String, let text = o["text"] as? String else { return nil }
+            self.at = at; self.from = from; self.to = to; self.text = text
+            unheard = o["unheard"] as? Bool ?? false
+        }
+    }
+
     struct Phrase: Identifiable, Equatable {
         var id: String { say }
         let say: String
@@ -59,6 +79,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     @Published private(set) var speakerOn = true
     @Published private(set) var agents: [Agent] = []
     @Published private(set) var phrases: [Phrase] = []
+    /// What passed between the user and the agents, oldest first: the transcript page.
+    @Published private(set) var conversation: [ConversationEntry] = []
     @Published private(set) var userPlace = ""
     @Published private(set) var lastDictation: String? = LastDictation.text
     /// The last ten things heard here, newest first, everything included: a raw history.
@@ -140,13 +162,16 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             self?.askInfo()
             self?.reportBattery()
             self?.reportVolume(id: nil)
+            self?.speakerLink.send(MacLink.json(["type": "conversation"]))
         }
         speakerLink.onClose = { [weak self] in
             self?.speakerConnected = false
             self?.speaker.transportClosed()
         }
         speakerLink.onLine = { [weak self] line in
-            if line.contains("\"type\":\"info\"") {
+            if line.contains("\"type\":\"conversation\"") || line.contains("\"type\":\"conversation-entry\"") {
+                self?.conversationLine(line)
+            } else if line.contains("\"type\":\"info\"") {
                 self?.info(line)
             } else if line.contains("\"type\":\"pending-tone\"") {
                 self?.pendingTone(line)
@@ -512,6 +537,19 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         guard device.batteryLevel >= 0 else { return }
         let charging = device.batteryState == .charging || device.batteryState == .full
         speakerLink.send(MacLink.json(["type": "battery", "level": Double(device.batteryLevel), "charging": charging]))
+    }
+
+    // MARK: - The transcript
+
+    /// `conversation` (the latest, all at once) or `conversation-entry` (one more, as it happens).
+    private func conversationLine(_ line: String) {
+        guard let data = line.data(using: .utf8),
+              let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        if message["type"] as? String == "conversation" {
+            conversation = (message["entries"] as? [[String: Any]] ?? []).compactMap(ConversationEntry.init)
+        } else if let entry = ConversationEntry(message), !conversation.contains(where: { $0.id == entry.id }) {
+            conversation = Array((conversation + [entry]).suffix(500))
+        }
     }
 
     // MARK: - The system volume, for "Operator, volume …"

@@ -122,6 +122,10 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private let speakerLink = MacLink(label: "speaker")
     let record = EventRecord()
     private let volume = SystemVolume()
+    /// Out of reach of the Mac too long: new words are not kept, and the alarm says so (`admit`).
+    private var offlineGate = OfflineGate()
+    /// When hands-free last came on: the Mac counts as heard from then until it is.
+    private var handsFreeOnAt = Date()
     /// The name Voice Operator knows this phone by, for its speech and its stream alike.
     let deviceName = UIDevice.current.name
     private var infoTimer: Timer?
@@ -143,6 +147,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         speakerLink.log = { [record] in record.log($0) }
         handsFree.sendLine = { [weak self] in self?.streamLink.send($0) }
         handsFree.onRawEvent = { [weak self] in self?.handsFreeLine($0) }
+        handsFree.admitAudio = { [weak self] pcm in
+            MainActor.assumeIsolated { self?.admit(pcm) ?? true }
+        }
         streamLink.onOpen = { [weak self] in
             self?.streamConnected = true
             self?.handsFree.transportOpened()
@@ -239,6 +246,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         // Speech plays here only while hands-free is on (the Mac sends it back to itself when it goes
         // off), so the speaker — which also keeps the app awake in the background — follows it.
         if on {
+            handsFreeOnAt = Date()
+            offlineGate = OfflineGate()
             speaker.start()
             handsFree.start(client: "operator", device: deviceName)
             linkWatch?.invalidate()
@@ -288,6 +297,25 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         record.write("link-dead", ["unackedSeconds": behind])
         streamLink.reconnect(why: String(format: "no ack for %.1fs of audio", behind))
         speakerLink.reconnect(why: "the stream's link is dead")
+    }
+
+    /// Whether a captured chunk goes to the Mac (`OfflineGate`): everything while it answers, or has
+    /// within ten seconds, and the words the link dropped under, for minutes; not new words after
+    /// that — the alarm sounds instead, so the user stops talking to no one (December 10).
+    private func admit(_ pcm: Data) -> Bool {
+        guard handsFreeOn else { return true }
+        let contact = [handsFree.lastContact, handsFreeOnAt].compactMap { $0 }.max()
+        switch offlineGate.admit(pcm, now: Date(), lastContact: contact) {
+        case .keep:
+            return true
+        case .drop(let alarm):
+            if alarm {
+                let away = contact.map { Date().timeIntervalSince($0) } ?? -1
+                record.write("offline-alarm", ["awaySeconds": away.rounded()])
+                Cues.play("offlineAlarm", on: engine)
+            }
+            return false
+        }
     }
 
     /// The network to the Mac dropped, or came back, while hands-free is on: heard, since nothing

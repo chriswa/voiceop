@@ -18,13 +18,19 @@ enum Cues {
         // back: the same rising. Low and soft, unlike the trombone of a restart.
         "linkLost": [(587, 0.1), (0, 0.04), (392, 0.1), (0, 0.04), (294, 0.24)],
         "linkBack": [(294, 0.1), (0, 0.04), (392, 0.1), (0, 0.04), (587, 0.24)],
+        // Out of reach of the Mac too long, and the user talking: nothing said now is kept. Loud and
+        // harsh, a siren's two notes three times, to stop them wasting their breath.
+        "offlineAlarm": [(1175, 0.24), (0, 0.04), (784, 0.24), (0, 0.04), (1175, 0.24), (0, 0.04), (784, 0.24),
+                         (0, 0.04), (1175, 0.24), (0, 0.04), (784, 0.36)],
         // Voice Operator on the Mac is restarting: the Mac's own cue, a trombone falling.
         "restarting": [(523, 0.16), (0, 0.05), (466, 0.16), (0, 0.05), (415, 0.16), (0, 0.05), (392, 0.42)],
         // "Operator, dictate …": a high sparkle, rising, a note left hanging; and its answer home.
         "dictationKept": [(2093, 0.07), (0, 0.02), (2349, 0.07), (0, 0.02), (2637, 0.07), (0, 0.02), (2349, 0.2)],
         "dictationCopied": [(2349, 0.07), (0, 0.02), (1976, 0.07), (0, 0.02), (2349, 0.07), (0, 0.02), (2093, 0.2)],
     ]
-    private static let haptics: [String: String] = ["linkLost": "double", "dictationStart": "tap", "alwaysListening": "double", "splitAttention": "triple"]
+    /// Louder than the rest (0.2).
+    private static let gains: [String: Double] = ["offlineAlarm": 0.7]
+    private static let haptics: [String: String] = ["offlineAlarm": "triple", "linkLost": "double", "dictationStart": "tap", "alwaysListening": "double", "splitAttention": "triple"]
     private static let speedup = 2.0
 
     /// Spaceterm's thinking sonar (`echoNotes`, thinking-cue.ts): B4 five times, each half the one
@@ -49,7 +55,7 @@ enum Cues {
     static func play(_ name: String, on engine: VoiceAudioEngine) {
         if let tone = tones[name] {
             let segments = tone.map { [$0.0, $0.1 / speedup] }
-            engine.handle(command: "cue", body: ["name": name, "segments": segments, "gain": 0.2])
+            engine.handle(command: "cue", body: ["name": name, "segments": segments, "gain": gains[name] ?? 0.2])
         }
         if let pattern = haptics[name] { engine.handle(command: "haptic", body: ["pattern": pattern]) }
     }

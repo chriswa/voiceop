@@ -162,20 +162,20 @@ final class HandsFreeStreamTests: XCTestCase {
         XCTAssertEqual(t.audioAts(t.take()), [3200])
     }
 
-    func testBufferIsCappedAtSixtySeconds() {
+    func testBufferIsCappedAtFourMinutes() {
         let t = FakeTransport()
         t.stream.transportOpened()
         t.stream.start()
         t.vo(["type": "session", "source": "stream", "session": "s1"])
         t.stream.transportClosed()
-        for _ in 0..<700 { t.stream.audio(pcm(1600)) }   // 70 s while away
+        for _ in 0..<2500 { t.stream.audio(pcm(1600)) }   // 250 s while away
         t.stream.transportOpened()
         _ = t.take()
         t.vo(["type": "resumed", "session": "s1", "at": 0])
         let ats = t.audioAts(t.take())
-        XCTAssertEqual(ats.count, 600)
+        XCTAssertEqual(ats.count, 2400)
         XCTAssertEqual(ats.first, 100 * 1600, "the oldest ten seconds were dropped")
-        XCTAssertEqual(ats.last, 699 * 1600)
+        XCTAssertEqual(ats.last, 2499 * 1600)
     }
 
     func testPlayingSentOnChangeAndAgainAfterResume() {

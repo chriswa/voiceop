@@ -48,8 +48,9 @@ public enum HandsFreeEvent: Equatable, Sendable {
 public final class HandsFreeStream {
     public static let protocolVersion = 1
     public static let sampleRate = 16_000
-    /// The most audio kept for a resume, in seconds.
-    public static let bufferSeconds = 60
+    /// The most audio kept for a resume, in seconds: words a dropout cut into are sent when the
+    /// link is back, minutes later (Voice Operator keeps the session five).
+    public static let bufferSeconds = 240
 
     public let client: String
     public let device: String
@@ -64,6 +65,10 @@ public final class HandsFreeStream {
     public private(set) var sessionID: String?
     /// Hands-free is wanted on this stream.
     public private(set) var isOn = false
+
+    /// When Voice Operator was last heard from on this stream (an ack, a session, a resume): what
+    /// `OfflineGate` counts from.
+    public private(set) var lastContact: Date?
 
     /// The transport is open (`transportOpened` since the last `transportClosed`).
     public private(set) var connected = false
@@ -107,7 +112,7 @@ public final class HandsFreeStream {
         }
     }
 
-    /// The transport has gone. The session is kept (Voice Operator keeps it 60 s), and the audio with it.
+    /// The transport has gone. The session is kept (Voice Operator keeps it five minutes), and the audio with it.
     public func transportClosed() {
         connected = false
         awaitingSession = false
@@ -119,6 +124,7 @@ public final class HandsFreeStream {
         guard let data = line.data(using: .utf8),
               let message = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = message["type"] as? String else { return }
+        lastContact = Date()
         switch type {
         case "welcome":
             return
@@ -143,7 +149,7 @@ public final class HandsFreeStream {
                 if routeNow != nil { sendRoute() }
             }
         case "session-ended":
-            // Too late to resume (Voice Operator kept it 60 s; the way back took longer — a
+            // Too late to resume (Voice Operator kept it five minutes; the way back took longer — a
             // server restart): still on, so a new session, unnoticed by the app.
             if resuming, isOn, message["why"] as? String == "lost" {
                 endSession()

@@ -44,12 +44,20 @@ public final class HandsFreeSession {
     private var dictating = false
 
     public var isOn: Bool { stream?.isOn ?? false }
+    /// Whether a captured chunk goes to the stream; nil, all of it (`OfflineGate` decides, in Voice
+    /// Operator's app).
+    public var admitAudio: ((Data) -> Bool)?
+    /// When Voice Operator was last heard from (`HandsFreeStream.lastContact`).
+    public var lastContact: Date? { stream?.lastContact }
     /// Audio sent and not yet acked, in seconds (`HandsFreeStream.unackedSeconds`).
     public var unackedSeconds: Double { stream?.unackedSeconds ?? 0 }
 
     public init(engine: VoiceAudioEngine) {
         self.engine = engine
-        engine.captureObserver = { [weak self] pcm in self?.stream?.audio(pcm) }
+        engine.captureObserver = { [weak self] pcm in
+            guard let self, self.admitAudio?(pcm) ?? true else { return }
+            self.stream?.audio(pcm)
+        }
         engine.onPlaybackChange = { [weak self] in self?.reportPlayback() }
         engine.onSetupChange = { [weak self] in self?.reportSetup() }
     }

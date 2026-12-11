@@ -29,7 +29,7 @@ struct HomeView: View {
     @State private var settings = false
     /// A history entry tapped open, in full.
     @State private var opened: AppModel.Heard?
-    /// The page showing: 0, the main one; 1, the transcript.
+    /// The page showing: 0, the main one; 1, the transcript; 2, everything heard.
     @AppStorage("page") private var page = 0
 
     var body: some View {
@@ -41,19 +41,30 @@ struct HomeView: View {
                 // the space under it is not wasted, and the button sits lower, nearer the thumb.
                 let inset = geometry.safeAreaInsets.bottom
                 VStack(spacing: 0) {
-                    // Two pages, swiped between as Earwig's card is, over the dock that stays put: the
-                    // main one, and the transcript. The last one shown comes back.
+                    // Three pages, swiped between as Earwig's card is, over the dock that stays put: the
+                    // main one, the transcript, and everything heard. The last one shown comes back.
                     TabView(selection: $page) {
                         List {
                             if model.updateVersion != nil { updateSection }
                             if let text = model.lastDictation { dictationSection(text) }
                             agentsSection
                             phraseGroup("Operator", group: "operator")
-                            if !model.heardHistory.isEmpty { historySection }
                         }
                         .listStyle(.insetGrouped)
                         .tag(0)
                         TranscriptView(model: model).tag(1)
+                        List {
+                            if model.heardHistory.isEmpty {
+                                Section("Heard") {
+                                    Text("Nothing yet. Everything hands-free hears shows here, sent to an agent or not.")
+                                        .font(.callout).foregroundStyle(.secondary)
+                                }
+                            } else {
+                                historySection
+                            }
+                        }
+                        .listStyle(.insetGrouped)
+                        .tag(2)
                     }
                     .tabViewStyle(.page(indexDisplayMode: .always))
                     .indexViewStyle(.page(backgroundDisplayMode: .always))

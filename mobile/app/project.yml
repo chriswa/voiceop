@@ -32,6 +32,10 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         GENERATE_INFOPLIST_FILE: NO
+        # The app's own tailnet node (TailnetNode.swift): libtailscale, built for the device only by
+        # libtailscale.sh; without it (the simulator) the node says it is unavailable.
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(SRCROOT)/build/libtailscale"
+        "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]": "$(SRCROOT)/build/libtailscale"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # install.sh stamps each build (yyyymmddhhmmss), for telling a staged update from the app running.
         CURRENT_PROJECT_VERSION: "1"

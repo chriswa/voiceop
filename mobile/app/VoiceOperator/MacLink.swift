@@ -66,6 +66,9 @@ final class MacLink {
     private(set) var isOpen = false
 
     private var mac: PairedMac?
+    /// The app's own tailnet node's SOCKS5 proxy (`TailnetNode`), when the Mac is on a tailnet the
+    /// app joined itself; nil, the phone's own network (the Tailscale app's VPN).
+    private var proxy: ProxyConfiguration?
     private var connection: NWConnection?
     private var buffer = Data()
     private var wanted = false
@@ -74,8 +77,10 @@ final class MacLink {
 
     init(label: String) { self.label = label }
 
-    func connect(to mac: PairedMac) {
+    func connect(to mac: PairedMac, proxy: ProxyConfiguration? = nil) {
+        if connection != nil, mac != self.mac || proxy != nil || self.proxy != nil { drop(scheduleRetry: false) }
         self.mac = mac
+        self.proxy = proxy
         wanted = true
         attempt = 0
         open()
@@ -126,6 +131,11 @@ final class MacLink {
             tcp.connectionDropTime = 4
             tcp.noDelay = true
         }
+        if let proxy {
+            let context = NWParameters.PrivacyContext(description: "tailnet")
+            context.proxyConfigurations = [proxy]
+            parameters.setPrivacyContext(context)
+        }
         let nw = NWConnection(host: NWEndpoint.Host(mac.host), port: port, using: parameters)
         connection = nw
         buffer = Data()
@@ -134,7 +144,7 @@ final class MacLink {
                 guard let self, let nw, self.connection === nw else { return }
                 switch state {
                 case .ready:
-                    self.log("\(self.label): connected to \(mac.host):\(mac.port)")
+                    self.log("\(self.label): connected to \(mac.host):\(mac.port)\(self.proxy == nil ? "" : " through the app's tailnet")")
                     nw.send(content: Data((Self.json(["type": "auth", "token": mac.token]) + "\n").utf8),
                             completion: .contentProcessed { _ in })
                     self.receive(nw)

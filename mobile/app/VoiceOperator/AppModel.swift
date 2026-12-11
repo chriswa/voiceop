@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Network
 import UIKit
 import VoiceOperatorAudio
 import VoiceOperatorHandsFree
@@ -157,12 +158,10 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         streamLink.onOpen = { [weak self] in
             self?.streamConnected = true
             self?.handsFree.transportOpened()
-            self?.linkCue(up: true)
         }
         streamLink.onClose = { [weak self] in
             self?.streamConnected = false
             self?.handsFree.transportClosed()
-            self?.linkCue(up: false)
         }
         streamLink.onLine = { [weak self] in self?.handsFree.receive(line: $0) }
 
@@ -200,7 +199,8 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             }
         }
 
-        mac = PairedMac.load()
+        tailnets.onActiveChange = { [weak self] in self?.networkChanged() }
+        mac = currentMac()
         if let mac { connect(mac) }
         var launch: [String: Any] = ["paired": mac != nil, "device": deviceName, "version": appVersion,
                                      "background": UIApplication.shared.applicationState == .background]
@@ -223,6 +223,12 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     /// `voiceoperator://pair?…` from the Mac's menu, or `voiceoperator://hands-free` from another app.
     func open(_ url: URL) {
         if let paired = PairedMac(url: url) {
+            // Paired on the network in use: a tailnet the app joined keeps its own Mac.
+            if var profile = tailnets.active {
+                profile.mac = paired
+                tailnets.save(profile)
+                return
+            }
             paired.save()
             mac = paired
             record.write("paired", ["host": paired.host, "name": paired.name])
@@ -238,15 +244,119 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         setHandsFree(false, why: "unpaired")
         streamLink.disconnect()
         speakerLink.disconnect()
-        PairedMac.forget()
+        if var profile = tailnets.active {
+            profile.mac = nil
+            tailnets.save(profile)
+        } else {
+            PairedMac.forget()
+        }
         mac = nil
         agents = []
         phrases = []
     }
 
     private func connect(_ mac: PairedMac) {
+        // On a tailnet the app joined itself, through its node's proxy, once the node is up.
+        if let profile = tailnets.active {
+            startNode(profile)
+            guard let proxy else { return }
+            streamLink.connect(to: mac, proxy: proxy)
+            speakerLink.connect(to: mac, proxy: proxy)
+            return
+        }
         streamLink.connect(to: mac)
         speakerLink.connect(to: mac)
+    }
+
+    // MARK: - Which network
+
+    let tailnets = TailnetStore.shared
+    /// The active tailnet's node, and its proxy once it runs; nil on the phone's own network.
+    private var node: TailnetNode?
+    private var proxy: ProxyConfiguration?
+    private var proxyPort: UInt16?
+
+    /// The Mac on the network in use: the active tailnet's, or the one paired over the phone's own.
+    private func currentMac() -> PairedMac? {
+        if let profile = tailnets.active { return profile.mac }
+        return PairedMac.load()
+    }
+
+    /// Another tailnet chosen, or the active one changed: off the old one, onto the new. Hands-free
+    /// goes off: its session was with the old Mac.
+    private func networkChanged() {
+        let next = currentMac()
+        let profile = tailnets.active
+        let keepNode = profile.map { p in node.map { $0.profile.sameNode(as: p) } ?? false } ?? false
+        record.write("network", ["tailnet": profile?.displayName ?? "phone", "control": profile?.controlHost ?? NSNull(),
+                                 "mac": next?.name ?? NSNull(), "keepNode": keepNode])
+        if next != mac || !keepNode {
+            setHandsFree(false, why: "network changed")
+            streamLink.disconnect()
+            speakerLink.disconnect()
+            agents = []
+            phrases = []
+            conversation = []
+        }
+        if !keepNode { stopNode() }
+        mac = next
+        if let next { connect(next) }
+    }
+
+    private func startNode(_ profile: TailnetProfile) {
+        guard node == nil else { return }
+        let started = TailnetNode(profile: profile)
+        node = started
+        tailnets.status = "Starting…"
+        started.onState = { [weak self, weak started] state in
+            MainActor.assumeIsolated {
+                guard let self, let started, self.node === started else { return }
+                self.nodeState(state)
+            }
+        }
+        record.write("tailnet-node", ["state": "starting", "tailnet": profile.displayName])
+        started.start()
+    }
+
+    private func stopNode() {
+        node?.stop()
+        node = nil
+        proxy = nil
+        proxyPort = nil
+        tailnets.status = ""
+        tailnets.signInURL = nil
+    }
+
+    private func nodeState(_ state: TailnetNode.State) {
+        switch state {
+        case .starting:
+            tailnets.status = "Starting…"
+        case .needsLogin(let url):
+            tailnets.status = "Waiting for you to sign in"
+            tailnets.signInURL = url
+            record.write("tailnet-node", ["state": "needs-login"])
+        case .running(let port, let password):
+            tailnets.status = "Joined"
+            tailnets.signInURL = nil
+            proxyPort = port
+            proxy = TailnetNode.proxyConfiguration(port: port, password: password)
+            record.write("tailnet-node", ["state": "running", "port": Int(port)])
+            if let mac { connect(mac) }
+        case .failed(let why):
+            tailnets.status = "Failed: \(why)"
+            record.write("tailnet-node", ["state": "failed", "why": why])
+        }
+    }
+
+    /// iOS can take a suspended app's listening socket: a node whose proxy no longer answers is
+    /// started again (as Spaceterm's app does).
+    private func checkNode() {
+        guard let profile = tailnets.active, let port = proxyPort, !TailnetNode.proxyAnswers(port: port) else { return }
+        record.write("tailnet-proxy-lost", ["port": Int(port)])
+        streamLink.disconnect()
+        speakerLink.disconnect()
+        stopNode()
+        startNode(profile)
     }
 
     // MARK: - Hands-free
@@ -262,6 +372,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         if on {
             handsFreeOnAt = Date()
             offlineGate = OfflineGate()
+            linkLostCued = false
             speaker.start()
             handsFree.start(client: "operator", device: deviceName)
             linkWatch?.invalidate()
@@ -305,7 +416,9 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     /// thinks — noticed in a few seconds, not tens (December 8). Both links go: the network under
     /// them is the same. The audio is kept and sent again on the resume, so nothing is lost.
     private func watchLink() {
-        guard handsFreeOn, streamConnected else { return }
+        guard handsFreeOn else { return }
+        linkCue()
+        guard streamConnected else { return }
         let behind = handsFree.unackedSeconds
         guard behind > 2.5 else { return }
         record.write("link-dead", ["unackedSeconds": behind])
@@ -332,22 +445,30 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         }
     }
 
-    /// The network to the Mac dropped, or came back, while hands-free is on: heard, since nothing
-    /// said meanwhile reaches anyone. A drop the Mac announced as a restart has its own cue.
-    private func linkCue(up: Bool) {
-        if up {
-            guard linkLostCued else { return }
+    /// The Mac out of reach for `linkLostAfter` while hands-free is on: "linkLost", once; and
+    /// "linkBack" when it answers again, only after that. Not on every drop and reconnect (December
+    /// 11: they were disruptive, and once cycled on and off without end); reach is the Mac's
+    /// answers (`HandsFreeSession.lastContact`), not whether a socket is open. Twice a second, from
+    /// `watchLink`. A drop the Mac announced as a restart has its own cue.
+    private func linkCue() {
+        let contact = [handsFree.lastContact, handsFreeOnAt].compactMap { $0 }.max() ?? handsFreeOnAt
+        let away = Date().timeIntervalSince(contact)
+        if linkLostCued {
+            guard away < OfflineGate.contactSeconds else { return }
             linkLostCued = false
             record.write("link-cue", ["up": true])
-            if handsFreeOn { Cues.play("linkBack", on: engine) }
+            Cues.play("linkBack", on: engine)
             return
         }
-        guard handsFreeOn, !linkLostCued else { return }
-        if let at = macRestartingAt, Date().timeIntervalSince(at) < 20 { return }
+        guard away >= Self.linkLostAfter else { return }
+        if let at = macRestartingAt, Date().timeIntervalSince(at) < 60 { return }
         linkLostCued = true
-        record.write("link-cue", ["up": false])
+        record.write("link-cue", ["up": false, "awaySeconds": away.rounded()])
         Cues.play("linkLost", on: engine)
     }
+
+    /// How long the Mac is out of reach before "linkLost" plays.
+    static let linkLostAfter: TimeInterval = 30
 
     /// Every line Voice Operator sends on the stream, as it sent it.
     private func handsFreeLine(_ line: String) {
@@ -653,6 +774,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.record.write("app-active", [:])
+                self.checkNode()
                 self.volume.mount()
                 self.streamLink.nudge()
                 self.speakerLink.nudge()

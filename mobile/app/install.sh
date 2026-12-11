@@ -20,6 +20,9 @@ if [ "${1:-}" = "--now" ]; then now=true; shift; fi
 bundle_id="$(sed -n 's/^[[:space:]]*PRODUCT_BUNDLE_IDENTIFIER[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*/\1/p' Local.xcconfig)"
 # Every build its own version, so the app can tell a staged update from itself.
 version="$(date +%Y%m%d%H%M%S)"
+# The app's own tailnet node is libtailscale, built from Go once and kept in build/libtailscale
+# until its pinned commit changes.
+"$here/libtailscale.sh"
 xcodegen generate --quiet
 rm -rf build/Release-iphoneos
 xcodebuild -project VoiceOperatorMobile.xcodeproj -target VoiceOperatorMobile -sdk iphoneos -configuration Release \

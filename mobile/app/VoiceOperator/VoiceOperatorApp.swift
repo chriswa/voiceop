@@ -536,16 +536,26 @@ struct UpdatingView: View {
 /// Settings, with the dock's own icons beside what they stand for, so they can be learned here.
 struct SettingsView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var tailnets = TailnetStore.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
+                Section("Network") {
+                    NavigationLink {
+                        TailnetsView(store: model.tailnets, phoneMac: PairedMac.load())
+                    } label: {
+                        row(Image(systemName: "network"), tailnets.active?.displayName ?? "This phone's network",
+                            detail: tailnets.active.map { "\($0.controlHost), joined by this app · \(tailnets.status)" }
+                                ?? "The Tailscale app")
+                    }
+                }
                 if let mac = model.mac {
                     Section("Mac") {
                         row(MacStatusIcon(connected: Status.mac(model).connected),
                             Status.mac(model).connected ? "\(mac.name) — connected" : "\(mac.name) — connecting…",
-                            detail: "\(mac.host):\(mac.port) over Tailscale")
+                            detail: "\(mac.host):\(mac.port) over \(model.tailnets.active?.displayName ?? "Tailscale")")
                         row(SpeechPlaceIcon(here: Status.speechHere(model)),
                             Status.speechHere(model) ? "Speech for you plays on this phone" : "Speech for you plays on the Mac",
                             detail: "Wherever you last talked from")
@@ -619,6 +629,7 @@ struct SettingsView: View {
 
 struct PairingView: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var tailnets = TailnetStore.shared
     @State private var pairingText = ""
 
     var body: some View {
@@ -627,7 +638,19 @@ struct PairingView: View {
                 Section {
                     Label("On the Mac: Voice Operator's menu → Pair a Phone…", systemImage: "menubar.rectangle")
                     Label("Point the Camera at the code, tap the link", systemImage: "qrcode.viewfinder")
-                    Label("Tailscale on, on both", systemImage: "network")
+                    Label(tailnets.active == nil ? "Tailscale on, on both" : "The Mac on \(tailnets.active!.displayName) too",
+                          systemImage: "network")
+                }
+                Section("Pairing on") {
+                    NavigationLink {
+                        TailnetsView(store: tailnets, phoneMac: PairedMac.load())
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tailnets.active?.displayName ?? "This phone's network")
+                            Text(tailnets.active.map { "\($0.controlHost) · \(tailnets.status)" } ?? "The Tailscale app")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 Section("Or paste the link") {
                     TextField("voiceoperator://pair?…", text: $pairingText)

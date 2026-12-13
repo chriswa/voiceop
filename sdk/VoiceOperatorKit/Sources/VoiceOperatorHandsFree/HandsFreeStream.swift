@@ -106,7 +106,8 @@ public final class HandsFreeStream {
         send(["type": "hello", "protocol": Self.protocolVersion, "client": client, "role": "stream", "device": device])
         if let sessionID {
             resuming = true
-            send(["type": "resume", "session": sessionID])
+            // `head`: how far the audio goes, so Voice Operator knows what is replayed (and plays no cues for it).
+            send(["type": "resume", "session": sessionID, "head": nextAt])
         } else if isOn {
             sendStart()
         }

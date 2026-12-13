@@ -1234,7 +1234,21 @@ final class HandsFreeEngine: @unchecked Sendable {
         emit(nil, event)
     }
 
+    /// Held audio a resumed stream is replaying (`HandsFreeService` sets it until the backlog is in):
+    /// its cues would play late, in a burst, about words said long ago (December 12), so they are
+    /// not sent. Transcripts and commands go as ever.
+    var catchingUp = false {
+        didSet {
+            guard catchingUp != oldValue else { return }
+            deps.record("catching-up", ["on": catchingUp])
+        }
+    }
+
     private func emit(_ client: String?, _ event: Event) {
+        if catchingUp, case .cue(let cue) = event {
+            deps.record("cue-skipped-late", ["cue": cue.rawValue])
+            return
+        }
         deps.emit(Outgoing(client: client, event: event))
     }
 }

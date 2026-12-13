@@ -1102,6 +1102,17 @@ final class HandsFreeService: @unchecked Sendable {
         sendSetup(session)
         session.engine.sourceStarted(reopened: true)
         if away > Self.lateAudioMs, session.engine.phase != .hearing { session.engine.gap() }
+        // The phone says how far its audio goes (`head`): until that much is in, what arrives is
+        // held audio, replayed, and its cues are not played (older apps say nothing: cues as ever).
+        if let head = message["head"] as? Int, head > session.received {
+            session.catchUpUntil = head
+            session.engine.catchingUp = true
+            Log.log(String(format: "hands-free: %@ replaying %.1fs of held audio — its cues not played",
+                           session.device, Double(head - session.received) / Double(HandsFreeAudio.sampleRate)))
+        } else {
+            session.catchUpUntil = nil
+            session.engine.catchingUp = false
+        }
     }
 
     private func streamAudio(on connection: Connection, _ message: [String: Any]) {
@@ -1120,6 +1131,10 @@ final class HandsFreeService: @unchecked Sendable {
         }
         session.received += pcm.count
         session.engine.push(pcm)
+        if let until = session.catchUpUntil, session.received >= until {
+            session.catchUpUntil = nil
+            session.engine.catchingUp = false
+        }
         if session.received - session.lastAck >= HandsFreeAudio.sampleRate {
             session.lastAck = session.received
             connection.send(["type": "ack", "at": session.received])
@@ -1441,6 +1456,8 @@ fileprivate final class StreamSession {
     /// 16 kHz samples received: the next `audio` should start here.
     var received = 0
     var lastAck = 0
+    /// Replaying held audio up to here (the phone's `head` on resuming): cues held till then.
+    var catchUpUntil: Int?
     var playing = false
     var speech = false
     var echoCancelled = false

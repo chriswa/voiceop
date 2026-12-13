@@ -1152,6 +1152,20 @@ final class OperatorAgentTests: XCTestCase {
         XCTAssertEqual(h.recorded("lock").last?["locked"] as? Bool, true)
     }
 
+    func testReplayedAudioPlaysNoCuesButItsWordsStillGo() {
+        let h = withOperator()
+        h.events.removeAll(); h.records.removeAll()
+        h.engine.catchingUp = true
+        h.say("Operator, ping")
+        XCTAssertTrue(h.cues.isEmpty, "no cues for held audio: \(h.cues)")
+        XCTAssertEqual(h.transcripts.map(\.client), ["operator"], "the words still reach their consumer")
+        XCTAssertEqual(h.recorded("cue-skipped-late").count, 2, "the start and the mode, both held")
+        h.engine.catchingUp = false
+        h.events.removeAll()
+        h.say("Operator, ping")
+        XCTAssertFalse(h.cues.isEmpty, "caught up: cues again")
+    }
+
     func testTheLockButtonLocksAsSayingItDoesAndNeverUnlocks() {
         let h = withOperator()
         h.engine.lockByButton()

@@ -5,7 +5,8 @@ import Foundation
  * (2026-12-10). Words the link dropped under are kept and sent when it comes back — the stream
  * keeps `HandsFreeStream.bufferSeconds` — but only words the user started while the link was
  * there, or had been within `graceSeconds`: past that, new speech is dropped, and the app sounds
- * an alarm, so the user stops talking to no one.
+ * an alarm (`AlarmPacer`), so the user stops talking to no one — Voice Operator's app once
+ * on-device speech recognition finds real words in it (December 12), so a noise is not an alarm.
  *
  * Speech is told from quiet on the phone by loudness against a noise floor it follows (Voice
  * Operator's own detector is on the Mac, out of reach): the start of a phrase, and its end after
@@ -18,16 +19,15 @@ public struct OfflineGate {
     public static let contactSeconds: Double = 3
     /// Quiet this long ends a phrase.
     public static let endSeconds: Double = 3
-    /// The alarm again, at most this often, while the user keeps talking.
-    public static let alarmEverySeconds: Double = 5
     /// Louder than the noise floor by this, and than `minimumDb`, is speech.
     public static let speechOverFloorDb: Double = 12
     public static let minimumDb: Double = -50
 
     public enum Verdict: Equatable {
         case keep
-        /// Not taken; `alarm`: sound it now.
-        case drop(alarm: Bool)
+        /// Not taken. `unkept`: in a phrase begun out of reach — speech the user may think is heard,
+        /// for the app to check for words and sound the alarm about.
+        case drop(unkept: Bool)
     }
 
     /// The level quiet sits at, dBFS.
@@ -35,7 +35,6 @@ public struct OfflineGate {
     private var lastSpeech: Date?
     /// A phrase under way, and whether it began while it could be taken.
     private var phrase: (started: Date, kept: Bool)?
-    private var lastAlarm: Date?
 
     public init() {}
 
@@ -55,10 +54,7 @@ public struct OfflineGate {
         }
         // Gone too long: the phrase the link dropped under goes on being kept; anything new is not.
         if let phrase, phrase.kept { return .keep }
-        guard phrase != nil else { return .drop(alarm: false) }
-        let alarm = lastAlarm.map { now.timeIntervalSince($0) >= Self.alarmEverySeconds } ?? true
-        if alarm { lastAlarm = now }
-        return .drop(alarm: alarm)
+        return .drop(unkept: phrase != nil)
     }
 
     private mutating func isSpeech(_ db: Double) -> Bool {
@@ -81,5 +77,21 @@ public struct OfflineGate {
         }
         let rms = (sum / Double(count)).squareRoot()
         return rms > 0 ? max(-120, 20 * log10(rms)) : -120
+    }
+}
+
+/// How often the offline alarm sounds while the user goes on talking out of reach: at once, then
+/// at most every `everySeconds`.
+public struct AlarmPacer {
+    public static let everySeconds: Double = 5
+    private var last: Date?
+
+    public init() {}
+
+    /// Whether to sound it now; if so, counted as sounded.
+    public mutating func sound(now: Date) -> Bool {
+        if let last, now.timeIntervalSince(last) < Self.everySeconds { return false }
+        last = now
+        return true
     }
 }

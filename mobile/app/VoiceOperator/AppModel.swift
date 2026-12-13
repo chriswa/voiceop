@@ -126,6 +126,11 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
     private let volume = SystemVolume()
     /// Out of reach of the Mac too long: new words are not kept, and the alarm says so (`admit`).
     private var offlineGate = OfflineGate()
+    private var alarmPacer = AlarmPacer()
+    /// Real words in a phrase said out of reach, by on-device recognition: the alarm's trigger.
+    private let offlineWords = OfflineWords()
+    /// Recognition unavailable, recorded once per hands-free session.
+    private var offlineWordsFallbackNoted = false
     /// When hands-free last came on: the Mac counts as heard from then until it is.
     private var handsFreeOnAt = Date()
     /// The name Voice Operator knows this phone by, for its speech and its stream alike.
@@ -152,6 +157,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         record.forward = { [weak self] in self?.sendRecord() }
         handsFree.sendLine = { [weak self] in self?.streamLink.send($0) }
         handsFree.onRawEvent = { [weak self] in self?.handsFreeLine($0) }
+        offlineWords.onWords = { [weak self] in self?.offlineHeard($0) }
         handsFree.admitAudio = { [weak self] pcm in
             MainActor.assumeIsolated { self?.admit(pcm) ?? true }
         }
@@ -372,6 +378,11 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         if on {
             handsFreeOnAt = Date()
             offlineGate = OfflineGate()
+            alarmPacer = AlarmPacer()
+            offlineWordsFallbackNoted = false
+            offlineWords.end()
+            // Asked for permission only in front, where iOS can show its prompt.
+            offlineWords.prepare(askIfNeeded: UIApplication.shared.applicationState == .active)
             linkLostCued = false
             speaker.start()
             handsFree.start(client: "operator", device: deviceName)
@@ -434,15 +445,48 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
         let contact = [handsFree.lastContact, handsFreeOnAt].compactMap { $0 }.max()
         switch offlineGate.admit(pcm, now: Date(), lastContact: contact) {
         case .keep:
+            endOfflinePhrase()
             return true
-        case .drop(let alarm):
-            if alarm {
-                let away = contact.map { Date().timeIntervalSince($0) } ?? -1
-                record.write("offline-alarm", ["awaySeconds": away.rounded()])
-                Cues.play("offlineAlarm", on: engine)
+        case .drop(let unkept):
+            guard unkept else {
+                endOfflinePhrase()
+                return false
+            }
+            // A phrase begun out of reach: the alarm once on-device recognition hears real words in
+            // it (`offlineHeard`); without recognition, on loudness alone, as before.
+            if let why = offlineWords.unavailable {
+                if !offlineWordsFallbackNoted {
+                    offlineWordsFallbackNoted = true
+                    record.write("offline-words", ["unavailable": why])
+                }
+                soundOfflineAlarm(words: nil)
+            } else {
+                offlineWords.feed(pcm)
             }
             return false
         }
+    }
+
+    /// What on-device recognition has heard of a phrase said out of reach, so far.
+    private func offlineHeard(_ text: String) {
+        record.write("offline-words", ["heard": text])
+        guard OfflineWords.hasWords(text) else { return }
+        soundOfflineAlarm(words: text)
+    }
+
+    private func soundOfflineAlarm(words: String?) {
+        guard alarmPacer.sound(now: Date()) else { return }
+        let contact = [handsFree.lastContact, handsFreeOnAt].compactMap { $0 }.max()
+        let away = contact.map { Date().timeIntervalSince($0) } ?? -1
+        var detail: [String: Any] = ["awaySeconds": away.rounded()]
+        detail["words"] = words ?? NSNull()
+        record.write("offline-alarm", detail)
+        Cues.play("offlineAlarm", on: engine)
+    }
+
+    private func endOfflinePhrase() {
+        guard offlineWords.running else { return }
+        offlineWords.end()
     }
 
     /// The Mac out of reach for `linkLostAfter` while hands-free is on: "linkLost", once; and
@@ -775,6 +819,7 @@ final class AppModel: ObservableObject, VoiceAudioEngineHost {
                 guard let self else { return }
                 self.record.write("app-active", [:])
                 self.checkNode()
+                if self.handsFreeOn, self.offlineWords.unavailable != nil { self.offlineWords.prepare(askIfNeeded: true) }
                 self.volume.mount()
                 self.streamLink.nudge()
                 self.speakerLink.nudge()

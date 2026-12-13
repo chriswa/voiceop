@@ -38,12 +38,10 @@ final class OfflineGateTests: XCTestCase {
         v += run(&g, 30, from: 22, seconds: 1.5, contact: 2)
         v += run(&g, 3000, from: 23.5, seconds: 20, contact: 2)
         XCTAssertTrue(v.allSatisfy { $0 == .keep })
-        // It ends (3 s quiet), and the next phrase, the Mac gone 45 s, is not taken: the alarm.
+        // It ends (3 s quiet), and the next phrase, the Mac gone 45 s, is not taken: for the alarm.
         _ = run(&g, 30, from: 43.5, seconds: 3.5, contact: 2)
         let next = run(&g, 3000, from: 47, seconds: 6, contact: 2)
-        XCTAssertEqual(next.first, .drop(alarm: true))
-        XCTAssertEqual(next.filter { $0 == .drop(alarm: true) }.count, 2, "again after five seconds of talking on")
-        XCTAssertTrue(next.allSatisfy { $0 != .keep })
+        XCTAssertTrue(next.allSatisfy { $0 == .drop(unkept: true) })
     }
 
     func testAPhraseStartedWithinTenSecondsIsKept() {
@@ -56,13 +54,19 @@ final class OfflineGateTests: XCTestCase {
     func testQuietWhileGoneIsDroppedWithoutAnAlarm() {
         var g = OfflineGate()
         _ = run(&g, 30, from: 0, seconds: 2, contact: 0)
-        XCTAssertTrue(run(&g, 30, from: 11, seconds: 10, contact: 0).allSatisfy { $0 == .drop(alarm: false) })
+        XCTAssertTrue(run(&g, 30, from: 11, seconds: 10, contact: 0).allSatisfy { $0 == .drop(unkept: false) })
     }
 
     func testBackInReachEverythingIsKeptAgain() {
         var g = OfflineGate()
         _ = run(&g, 30, from: 0, seconds: 2, contact: 0)
-        XCTAssertEqual(run(&g, 3000, from: 20, seconds: 1, contact: 0).first, .drop(alarm: true))
+        XCTAssertEqual(run(&g, 3000, from: 20, seconds: 1, contact: 0).first, .drop(unkept: true))
         XCTAssertTrue(run(&g, 3000, from: 21, seconds: 2, contact: 21).allSatisfy { $0 == .keep })
+    }
+
+    func testTheAlarmAtOnceThenEveryFiveSeconds() {
+        var p = AlarmPacer()
+        let sounded = stride(from: 0.0, to: 12, by: 0.1).filter { p.sound(now: t0.addingTimeInterval($0)) }
+        XCTAssertEqual(sounded.count, 3, "at 0, 5 and 10 s")
     }
 }

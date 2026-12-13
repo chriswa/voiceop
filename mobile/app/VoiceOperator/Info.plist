@@ -48,5 +48,7 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>When the Mac is out of reach, Voice Operator checks on this phone whether you are talking, so it only sounds its alarm for real words.</string>
 </dict>
 </plist>

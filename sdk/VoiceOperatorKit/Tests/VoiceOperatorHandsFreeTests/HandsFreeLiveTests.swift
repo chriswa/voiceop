@@ -55,6 +55,15 @@ private final class LineSocket {
 
 /// Against the running Voice Operator, when there is one. Sends only silence.
 final class HandsFreeLiveTests: XCTestCase {
+    /// Opt-in (2026-12-12): against the user's own running Voice Operator, which since 2026-12-08
+    /// speaks `/v1/speech` wherever the user is, ignoring the device asked for — a plain `swift
+    /// test` played "First sentence here. Second sentence never heard." into their AirPods.
+    override func setUpWithError() throws {
+        guard ProcessInfo.processInfo.environment["VOICEOP_LIVE_TESTS"] == "1" else {
+            throw XCTSkip("against the running Voice Operator: set VOICEOP_LIVE_TESTS=1 to run")
+        }
+    }
+
     func testStreamSessionAgainstVoiceOperator() throws {
         let path = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/VoiceOperator/hands-free.sock").path

@@ -56,6 +56,15 @@ private final class LineSocket {
 /// Against the running Voice Operator, when there is one: a job spoken on a
 /// device that only says it played it. Kokoro makes the audio; nothing is heard.
 final class SpeechDeviceLiveTests: XCTestCase {
+    /// Opt-in (2026-12-12): against the user's own running Voice Operator, which since 2026-12-08
+    /// speaks `/v1/speech` wherever the user is, ignoring the device asked for — a plain `swift
+    /// test` played "First sentence here. Second sentence never heard." into their AirPods.
+    override func setUpWithError() throws {
+        guard ProcessInfo.processInfo.environment["VOICEOP_LIVE_TESTS"] == "1" else {
+            throw XCTSkip("against the running Voice Operator: set VOICEOP_LIVE_TESTS=1 to run")
+        }
+    }
+
     private let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/VoiceOperator")
 
